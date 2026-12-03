@@ -26,5 +26,11 @@ if (Test-Path -LiteralPath (Join-Path $overrides "package.json")) {
 if (Test-Path -LiteralPath (Join-Path $overrides "README.md")) {
     Copy-Item -LiteralPath (Join-Path $overrides "README.md") -Destination (Join-Path $root "Hydrogen/README.md") -Force
 }
+foreach ($directory in @("src", "test")) {
+    $overlay = Join-Path $overrides $directory
+    if (Test-Path -LiteralPath $overlay) {
+        Copy-Item -LiteralPath $overlay -Destination (Join-Path $root "Hydrogen") -Recurse -Force
+    }
+}
 if (-not (Test-Path -LiteralPath (Join-Path $root "Hydrogen/package.json"))) { throw "Hydrogen/package.json is missing." }
 Write-Host "Hydrogen 0.7.2 source extracted into $root\Hydrogen."
