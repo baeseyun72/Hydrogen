@@ -42,7 +42,8 @@ const defaultState = () => ({
   toolbar: {},
   tabsCollapsed: false,
   bookmarks: [],
-  history: []
+  history: [],
+  recentlyClosed: []
 });
 
 function loadState() {
@@ -85,6 +86,7 @@ function loadState() {
     parsed.memorySaverMode = ['balanced', 'maximum', 'off'].includes(parsed.memorySaverMode) ? parsed.memorySaverMode : 'balanced';
     parsed.bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.slice(0, 8000) : [];
     parsed.history = Array.isArray(parsed.history) ? parsed.history.slice(0, 8000) : [];
+    parsed.recentlyClosed = window.HydrogenRecentlyClosed.normalize(parsed.recentlyClosed);
     parsed.toolbar = Object.fromEntries(TOOLBAR_ACTIONS
       .filter(([id]) => typeof parsed.toolbar?.[id] === 'boolean')
       .map(([id]) => [id, parsed.toolbar[id]]));
@@ -108,7 +110,7 @@ let pendingPageFocus = null;
 let splitTabs = [];
 let findRequest = null;
 let findTabId = null;
-const closedTabs = [];
+
 
 let persistTimer = null;
 
@@ -668,7 +670,7 @@ function createTabRecord(url, options = {}) {
     id: makeId('tab'),
     url,
     title: options.title || 'New tab',
-    favicon: null,
+    favicon: options.favicon || null,
     stackId: options.stackId || null,
     pinned: Boolean(options.pinned),
     hibernated: false,
@@ -722,15 +724,17 @@ function newTabAfter(tabId) {
   render();
 }
 
+
+function rememberClosedTab(tab, workspaceId) {
+  state.recentlyClosed = window.HydrogenRecentlyClosed.remember(state.recentlyClosed, tab, workspaceId);
+}
+
 function closeTab(tabId) {
   const found = findTab(tabId);
   if (!found) return;
   const { workspace, tab, index } = found;
   if (findTabId === tabId) closeFind();
-  if (!tab.private) {
-    closedTabs.unshift({ ...tab, workspaceId: workspace.id });
-    if (closedTabs.length > 25) closedTabs.pop();
-  }
+  rememberClosedTab(tab, workspace.id);
   const wasActive = state.activeTabId === tabId;
   workspace.tabs.splice(index, 1);
   window.hydrogen.closeTab(tabId);
@@ -756,6 +760,7 @@ function closeStack(stackId) {
   const members = stackTabs(workspace, stackId);
   if (!members.length) return;
   if (!confirm(`Close all ${members.length} tabs in this stack?`)) return;
+  members.forEach((tab) => rememberClosedTab(tab, workspace.id));
   members.map((tab) => tab.id).forEach((id) => {
     workspace.tabs = workspace.tabs.filter((tab) => tab.id !== id);
     window.hydrogen.closeTab(id);
@@ -984,7 +989,10 @@ function deleteWorkspace(workspaceId) {
   const destination = state.workspaces.find((item) => item.id !== workspaceId);
   const closeTabs = confirm(`Delete “${workspace.name}”?\n\nChoose OK to close its ${workspace.tabs.length} tabs. Choose Cancel to move them to “${destination.name}”.`);
   if (closeTabs) {
-    workspace.tabs.forEach((tab) => window.hydrogen.closeTab(tab.id));
+    workspace.tabs.forEach((tab) => {
+      rememberClosedTab(tab, workspace.id);
+      window.hydrogen.closeTab(tab.id);
+    });
   } else {
     const moved = workspace.tabs.slice();
     moved.forEach((tab) => {
@@ -1063,7 +1071,10 @@ function showStackContext(stackId, x, y) {
 function closeOtherTabs(keepId) {
   const workspace = currentWorkspace();
   const removed = workspace.tabs.filter((tab) => tab.id !== keepId);
-  removed.forEach((tab) => window.hydrogen.closeTab(tab.id));
+  removed.forEach((tab) => {
+    rememberClosedTab(tab, workspace.id);
+    window.hydrogen.closeTab(tab.id);
+  });
   workspace.tabs = workspace.tabs.filter((tab) => tab.id === keepId);
   workspace.tabs[0].stackId = null;
   workspace.stacks = [];
@@ -1185,9 +1196,11 @@ const browserActions = {
   'private-window': () => window.hydrogen.openPrivateWindow(state.searchEngine),
   'close-active-tab': () => closeTab(state.activeTabId),
   'reopen-tab': () => {
-    const tab = closedTabs.shift();
-    if (!tab) return;
-    createTabRecord(tab.url, { ...tab, stackId: null, workspace: findWorkspace(tab.workspaceId) || currentWorkspace() });
+    const restored = window.HydrogenRecentlyClosed.take(state.recentlyClosed);
+    state.recentlyClosed = restored.remaining;
+    if (!restored.tab) return;
+    const workspace = findWorkspace(restored.tab.workspaceId) || currentWorkspace();
+    createTabRecord(restored.tab.url, { ...restored.tab, stackId: null, workspace });
   },
   'focus-address': focusAddress,
   'next-workspace': () => cycleWorkspace(1),
@@ -1414,7 +1427,7 @@ function clearBrowsingData() {
         tab.canGoBack = false;
         tab.canGoForward = false;
       }
-      closedTabs.length = 0;
+      state.recentlyClosed = [];
       persistNow();
       updateAddressBar();
       $('#tools-panel').hidden = true;
@@ -1804,6 +1817,139 @@ function addHistoryEntry(entry) {
   persist();
 }
 
+
+
+async function showDownloadManager() {
+  const body = showToolsPanel('Download manager');
+  const records = await window.hydrogen.listDownloads();
+  addPanelAction(body, 'Open downloads folder', () => window.hydrogen.openDownloads());
+  addPanelAction(body, 'Clear completed entries', async () => {
+    await window.hydrogen.clearCompletedDownloads();
+    showDownloadManager();
+  });
+  if (!records.length) {
+    const empty = document.createElement('p');
+    empty.className = 'library-empty';
+    empty.textContent = 'No downloads in this session.';
+    body.append(empty);
+    return;
+  }
+  for (const item of records.slice().reverse()) {
+    const percent = item.totalBytes > 0 ? Math.round(item.receivedBytes / item.totalBytes * 100) + '%' : 'Size unknown';
+    const detail = item.state + ' · ' + percent + ' · ' + item.savePath;
+    addPanelAction(body, item.filename || 'Download', async () => {
+      if (item.state === 'completed') await window.hydrogen.openDownloadedFile(item.id);
+      else if (item.state === 'progressing') {
+        await window.hydrogen.cancelDownload(item.id);
+        showDownloadManager();
+      }
+    }, detail);
+  }
+}
+
+async function showExtensionManager() {
+  const body = showToolsPanel('Extension manager');
+  addPanelAction(body, 'Install unpacked extension…', async () => {
+    const result = await window.hydrogen.installExtension();
+    if (result.canceled) return;
+    showExtensionManager();
+    showToast('Extension installed: ' + result.name);
+  }, 'Select a folder containing manifest.json');
+  const extensions = await window.hydrogen.listExtensions();
+  if (!extensions.length) {
+    const empty = document.createElement('p');
+    empty.className = 'library-empty';
+    empty.textContent = 'No unpacked extensions installed.';
+    body.append(empty);
+  }
+  for (const extension of extensions) {
+    addPanelAction(body, 'Remove extension ' + extension.id, async () => {
+      await window.hydrogen.removeExtension(extension.id);
+      showExtensionManager();
+    }, extension.path);
+  }
+  const note = document.createElement('p');
+  note.className = 'library-empty';
+  note.textContent = 'Hydrogen loads unpacked Chromium extensions. Compatibility varies; some Chrome APIs and Manifest V3 service-worker features may not work in Electron.';
+  body.append(note);
+}
+
+async function showTrackerSettings() {
+  const body = showToolsPanel('Tracker protection');
+  const status = await window.hydrogen.getTrackerStatus();
+  const button = addPanelAction(body, status.enabled ? 'Turn tracker blocking off' : 'Turn tracker blocking on', async () => {
+    const next = await window.hydrogen.setTrackerProtection(!status.enabled);
+    status.enabled = next.enabled;
+    button.querySelector('strong').textContent = status.enabled ? 'Turn tracker blocking off' : 'Turn tracker blocking on';
+  }, 'Blocks requests to ' + status.blockedDomains + ' built-in advertising and tracking domains.');
+  const note = document.createElement('p');
+  note.className = 'library-empty';
+  note.textContent = 'This is a small built-in domain list, not a replacement for EasyList, uBlock Origin or comprehensive filter lists. Some trackers will not be blocked.';
+  body.append(note);
+}
+
+async function showTorSettings() {
+  const body = showToolsPanel('Tor connection');
+  const port = document.createElement('input');
+  port.className = 'tool-search';
+  port.type = 'number';
+  port.min = '1';
+  port.max = '65535';
+  port.value = '9050';
+  port.setAttribute('aria-label', 'Local Tor SOCKS port');
+  body.append(port);
+  addPanelAction(body, 'Connect through local Tor SOCKS proxy', async () => {
+    const result = await window.hydrogen.connectTor(Number(port.value));
+    showToast('SOCKS proxy connected on port ' + result.port + '. Verify the Tor circuit before sensitive use.');
+  }, 'Requires a separately installed and running Tor daemon, usually on 127.0.0.1:9050.');
+  addPanelAction(body, 'Disconnect proxy', async () => {
+    await window.hydrogen.disconnectTor();
+    showToast('Browser proxy disconnected.');
+  });
+  const note = document.createElement('p');
+  note.className = 'library-empty';
+  note.textContent = 'This connects to a local SOCKS endpoint; Hydrogen does not install or launch Tor. Do not assume anonymity until you verify the circuit and DNS behaviour.';
+  body.append(note);
+}
+
+function showPermissionSettings() {
+  const body = showToolsPanel('Website permissions');
+  const note = document.createElement('p');
+  note.textContent = 'Website permission requests are blocked by default and prompt before being allowed. Approvals last only for this app session.';
+  body.append(note);
+  addPanelAction(body, 'Clear all session permission approvals', async () => {
+    await window.hydrogen.clearSessionPermissions();
+    showToast('Session permission approvals cleared.');
+  });
+}
+
+async function exportEncryptedBackup() {
+  const backupState = JSON.parse(JSON.stringify(state));
+  for (const workspace of backupState.workspaces || []) {
+    workspace.tabs = (workspace.tabs || []).filter((tab) => !tab.private);
+  }
+  backupState.recentlyClosed = (backupState.recentlyClosed || []).filter((tab) => !tab.private);
+  const result = await window.hydrogen.exportBackup(backupState);
+  if (!result.canceled) showToast('Encrypted backup exported.');
+}
+
+async function importEncryptedBackup() {
+  const result = await window.hydrogen.importBackup();
+  if (result.canceled) return;
+  if (!window.confirm('Replace this Hydrogen profile state with the imported backup? This will replace workspaces, tabs, bookmarks and history.')) return;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(result.state));
+  window.location.reload();
+}
+
+async function openReaderMode() {
+  const tab = activeTab();
+  if (!tab) { showToast('Open a webpage first.'); return; }
+  try {
+    await window.hydrogen.createReaderView(tab.id);
+    showToast('Reader view opened in the current tab.');
+  } catch (error) { showToast(error.message); }
+}
+
 function initEvents() {
   for (const [id, label, icon, , placement] of TOOLBAR_ACTIONS) {
     if (placement !== 'before' && placement !== 'after') continue;
@@ -1818,6 +1964,16 @@ function initEvents() {
     $(`#toolbar-${placement}`).append(button);
   }
   $('#customize-toolbar').addEventListener('click', customizeToolbar);
+
+  $('#manage-extensions').addEventListener('click', () => showExtensionManager().catch((error) => showToast(error.message)));
+  $('#tracker-settings').addEventListener('click', () => showTrackerSettings().catch((error) => showToast(error.message)));
+  $('#tor-settings').addEventListener('click', showTorSettings);
+  $('#permission-settings').addEventListener('click', showPermissionSettings);
+  $('#reader-mode').addEventListener('click', openReaderMode);
+  $('#backup-export').addEventListener('click', () => exportEncryptedBackup().catch((error) => showToast(error.message)));
+  $('#backup-import').addEventListener('click', () => importEncryptedBackup().catch((error) => showToast(error.message)));
+  $('#download-manager').addEventListener('click', () => showDownloadManager().catch((error) => showToast(error.message)));
+
   $('#tools-close').addEventListener('click', () => { $('#tools-panel').hidden = true; });
   $('#overlay-dismiss').addEventListener('pointerdown', (event) => {
     event.preventDefault();
@@ -1948,6 +2104,7 @@ function initEvents() {
     const tab = activeTab();
     showContextMenu(event.clientX - 130, event.clientY + 18, [
       ['New tab', () => handleShortcut('new-tab')],
+      [`Reopen closed tab${state.recentlyClosed.length ? ` (${state.recentlyClosed.length})` : ''}`, () => handleShortcut('reopen-tab'), { disabled: state.recentlyClosed.length === 0 }],
       ['Find in page', () => handleShortcut('find'), { disabled: !tab }],
       ['Search tabs', () => handleShortcut('tab-search')],
       ['Open in split view', () => handleShortcut('split'), { disabled: !tab }],
@@ -2086,6 +2243,9 @@ function initBridgeEvents() {
   });
   window.hydrogen.onMemoryStatus(updateMemoryStatus);
   window.hydrogen.onUpdateStatus(updateUpdateStatus);
+  window.hydrogen.onDownloadChanged(() => {
+    if (!$('#tools-panel').hidden && $('#tools-title').textContent === 'Download manager') showDownloadManager().catch((error) => showToast(error.message));
+  });
   window.hydrogen.onNewTabRequested(({ url, sourceTabId }) => { const source = findTab(sourceTabId)?.tab; newTab(url, { private: Boolean(source?.private) }); });
   window.hydrogen.onShortcut(({ action }) => handleShortcut(action));
 }
@@ -2099,6 +2259,10 @@ async function init() {
     if (Object.hasOwn(window.HydrogenSearch.SEARCH_ENGINES, inheritedEngine)) state.searchEngine = inheritedEngine;
     document.title = 'Hydrogen — Private';
     $('#import-browser-data').hidden = true;
+    $('#manage-extensions').hidden = true;
+    $('#backup-export').hidden = true;
+    $('#backup-import').hidden = true;
+    $('#download-manager').hidden = true;
   }
   const version = await window.hydrogen.getVersion().catch(() => '0.6.3');
   $('#app-version').textContent = `v${version}`;
