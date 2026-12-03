@@ -1,22 +1,30 @@
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$baseParts = Get-ChildItem -LiteralPath (Join-Path $root "source-archive") -Filter "Hydrogen-0.7.0-One-ZIP-Setup.zip.b64.part-*" | Sort-Object Name
-$updateParts = Get-ChildItem -LiteralPath (Join-Path $root "source-update") -Filter "Hydrogen-0.7.1-update.zip.b64.part-*" | Sort-Object Name
-if ($baseParts.Count -ne 11) { throw "Expected 11 base archive parts, found $($baseParts.Count)." }
-if ($updateParts.Count -ne 22) { throw "Expected 22 update parts, found $($updateParts.Count)." }
 
-$builder = [System.Text.StringBuilder]::new()
-foreach ($part in $baseParts) { [void]$builder.Append((Get-Content -LiteralPath $part.FullName -Raw)) }
-$baseBytes = [Convert]::FromBase64String($builder.ToString())
-$baseArchive = Join-Path $root "Hydrogen-0.7.0-One-ZIP-Setup.zip"
-[IO.File]::WriteAllBytes($baseArchive, $baseBytes)
-Expand-Archive -LiteralPath $baseArchive -DestinationPath $root -Force
+function Expand-ChunkedArchive {
+    param([string]$PartsDirectory,[string]$PartPrefix,[int]$PartCount,[string]$ArchiveName)
+    $builder = [System.Text.StringBuilder]::new()
+    for ($index = 0; $index -lt $PartCount; $index++) {
+        $partPath = Join-Path $PartsDirectory ($PartPrefix + $index.ToString("D2"))
+        if (-not (Test-Path -LiteralPath $partPath)) { throw "Missing source archive chunk: $partPath" }
+        [void]$builder.Append((Get-Content -LiteralPath $partPath -Raw))
+    }
+    $bytes = [Convert]::FromBase64String($builder.ToString())
+    $archivePath = Join-Path $root $ArchiveName
+    [IO.File]::WriteAllBytes($archivePath, $bytes)
+    Expand-Archive -LiteralPath $archivePath -DestinationPath $root -Force
+}
 
-[void]$builder.Clear()
-foreach ($part in $updateParts) { [void]$builder.Append((Get-Content -LiteralPath $part.FullName -Raw)) }
-$updateBytes = [Convert]::FromBase64String($builder.ToString())
-$updateArchive = Join-Path $root "Hydrogen-0.7.1-update.zip"
-[IO.File]::WriteAllBytes($updateArchive, $updateBytes)
-Expand-Archive -LiteralPath $updateArchive -DestinationPath $root -Force
+Expand-ChunkedArchive (Join-Path $root "source-archive") "Hydrogen-0.7.0-One-ZIP-Setup.zip.b64.part-" 11 "Hydrogen-0.7.0-One-ZIP-Setup.zip"
+Expand-ChunkedArchive (Join-Path $root "source-update") "Hydrogen-0.7.1-update.zip.b64.part-" 22 "Hydrogen-0.7.1-update.zip"
+Expand-ChunkedArchive (Join-Path $root "source-update-0.7.2") "Hydrogen-0.7.2-update.zip.b64.part-" 8 "Hydrogen-0.7.2-update.zip"
 
-Write-Host "Hydrogen 0.7.1 source extracted and updated. Read Hydrogen/README.md."
+$overrides = Join-Path $root "source-overrides-0.7.2"
+if (Test-Path -LiteralPath (Join-Path $overrides "package.json")) {
+    Copy-Item -LiteralPath (Join-Path $overrides "package.json") -Destination (Join-Path $root "Hydrogen/package.json") -Force
+}
+if (Test-Path -LiteralPath (Join-Path $overrides "README.md")) {
+    Copy-Item -LiteralPath (Join-Path $overrides "README.md") -Destination (Join-Path $root "Hydrogen/README.md") -Force
+}
+if (-not (Test-Path -LiteralPath (Join-Path $root "Hydrogen/package.json"))) { throw "Hydrogen/package.json is missing." }
+Write-Host "Hydrogen 0.7.2 source extracted into $root\Hydrogen."

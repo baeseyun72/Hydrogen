@@ -1,0 +1,95 @@
+{
+  "name": "hydrogen-browser",
+  "version": "0.7.2",
+  "description": "An independently implemented Chromium desktop browser with workspaces, tab stacks, adaptive hibernation and in-app updates.",
+  "main": "src/main.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "pack": "npx --yes electron-builder@26.18.1 --dir",
+    "dist:mac": "npx --yes electron-builder@26.18.1 --mac dmg zip --universal",
+    "dist:win": "npx --yes electron-builder@26.18.1 --win nsis zip --x64",
+    "dist:linux": "npx --yes electron-builder@26.18.1 --linux AppImage deb --x64",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/app.js && node --check src/memory-policy.js && node --check src/browser-import.js && node --check src/search-engines.js && node --check src/import-service.js && node --check src/update-controller.js && node --check src/tab-context.js && node --check src/session-handlers.js && node --test",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "45.5.0"
+  },
+  "build": {
+    "appId": "com.hydrogen.browser",
+    "productName": "Hydrogen",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "README.md",
+      "LICENSE",
+      "CHANGELOG.md"
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "assets/icon.icns"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "linux": {
+      "category": "Network;WebBrowser;",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "assets/icon.png",
+      "desktop": {
+        "entry": {
+          "Name": "Hydrogen",
+          "Comment": "Chromium-based desktop browser",
+          "Categories": "Network;WebBrowser;",
+          "Terminal": false
+        }
+      }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "baeseyun72",
+        "repo": "Hydrogen",
+        "releaseType": "release"
+      }
+    ],
+    "electronUpdaterCompatibility": ">=6.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/baeseyun72/Hydrogen.git"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12"
+  },
+  "author": {
+    "name": "Hydrogen contributors"
+  }
+}
