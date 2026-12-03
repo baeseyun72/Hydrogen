@@ -36,6 +36,11 @@ assemble_archive "$ROOT/source-update-0.7.2" "Hydrogen-0.7.2-update.zip.b64.part
 OVERRIDES="$ROOT/source-overrides-0.7.2"
 if [[ -f "$OVERRIDES/package.json" ]]; then cp "$OVERRIDES/package.json" "$ROOT/Hydrogen/package.json"; fi
 if [[ -f "$OVERRIDES/README.md" ]]; then cp "$OVERRIDES/README.md" "$ROOT/Hydrogen/README.md"; fi
+for directory in src test; do
+  if [[ -d "$OVERRIDES/$directory" ]]; then
+    cp -R "$OVERRIDES/$directory/." "$ROOT/Hydrogen/$directory/"
+  fi
+done
 
 if [[ ! -f "$ROOT/Hydrogen/package.json" ]]; then
   echo "Source extraction completed, but Hydrogen/package.json is missing." >&2
