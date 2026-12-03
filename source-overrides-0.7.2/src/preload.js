@@ -49,6 +49,10 @@ contextBridge.exposeInMainWorld('hydrogen', {
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
   openDownloads: () => ipcRenderer.invoke('app:open-downloads'),
+  listDownloads: () => ipcRenderer.invoke('downloads:list'),
+  cancelDownload: (id) => ipcRenderer.invoke('downloads:cancel', id),
+  openDownloadedFile: (id) => ipcRenderer.invoke('downloads:open-file', id),
+  clearCompletedDownloads: () => ipcRenderer.invoke('downloads:clear-completed'),
   openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
   toggleDevTools: (id) => ipcRenderer.invoke('ui:devtools', id),
   discoverImportProfiles: () => ipcRenderer.invoke('import:discover-profiles'),
@@ -78,6 +82,7 @@ contextBridge.exposeInMainWorld('hydrogen', {
   onRendererGone: (callback) => subscribe('page:renderer-gone', callback),
   onMemoryStatus: (callback) => subscribe('memory:status', callback),
   onUpdateStatus: (callback) => subscribe('updates:status', callback),
+  onDownloadChanged: (callback) => subscribe('downloads:changed', callback),
   onHistoryEntry: (callback) => subscribe('page:history-entry', callback),
   onNewTabRequested: (callback) => subscribe('browser:open-requested-url', callback),
   onShortcut: (callback) => subscribe('browser:shortcut', callback)
