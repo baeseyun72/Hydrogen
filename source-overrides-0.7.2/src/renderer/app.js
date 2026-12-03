@@ -2243,6 +2243,9 @@ function initBridgeEvents() {
   });
   window.hydrogen.onMemoryStatus(updateMemoryStatus);
   window.hydrogen.onUpdateStatus(updateUpdateStatus);
+  window.hydrogen.onDownloadChanged(() => {
+    if (!$('#tools-panel').hidden && $('#tools-title').textContent === 'Download manager') showDownloadManager().catch((error) => showToast(error.message));
+  });
   window.hydrogen.onNewTabRequested(({ url, sourceTabId }) => { const source = findTab(sourceTabId)?.tab; newTab(url, { private: Boolean(source?.private) }); });
   window.hydrogen.onShortcut(({ action }) => handleShortcut(action));
 }
