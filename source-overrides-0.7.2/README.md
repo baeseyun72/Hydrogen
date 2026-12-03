@@ -35,6 +35,20 @@ Hydrogen uses the supplied four-point blue mark as its application icon, browser
 
 See [BROWSER-COMPATIBILITY.md](BROWSER-COMPATIBILITY.md) for a feature-by-feature review against Chrome, Firefox, Brave and Vivaldi, including the features that remain missing.
 
+## Experimental browser capabilities on the feature branch
+
+The following additions are being developed on the `feature/unfinished-browser-features` branch and are not part of the current `main` branch until reviewed and merged:
+
+- **Unpacked Chromium extensions:** install and remove a local extension folder containing `manifest.json`; installed paths are restored on the next launch. This is not a Chrome Web Store client, and extension API / Manifest V3 compatibility varies with Electron.
+- **Website permissions:** permission requests are denied unless the user approves them in a native prompt. Approvals last only for the current app session and can be cleared from Settings.
+- **Basic tracker blocking:** an optional built-in list blocks requests to a small set of known advertising / tracking domains. It is not a full filter-list engine and is not equivalent to uBlock Origin.
+- **Reader view:** extracts the current page's visible article text and displays a simplified reading layout in the same tab. Complex pages may extract poorly; images, links and rich formatting are not preserved.
+- **Tor SOCKS proxy connection:** can route browser sessions through a local SOCKS5 endpoint (default port 9050). A separate Tor daemon or Tor Browser must already be installed and running. Hydrogen does not install Tor or guarantee anonymity; verify the circuit and DNS behaviour independently.
+- **Encrypted local backup / restore:** exports the browser's workspace state, bookmarks and history as an OS-key-store-encrypted backup file. Private tabs are excluded. This is manual file backup, not automatic cloud sync.
+- **PDF handling:** PDFs can be opened by Chromium's built-in PDF viewer where supported, and existing print support remains available. A custom PDF annotation / management UI is not included.
+
+These are early implementations. The branch must pass the full application test suite and manual platform testing before release.
+
 ## Important limitations
 
 This is an early browser prototype, not a full Helium replacement. It does not currently include Helium's tracker-blocking filter lists, uBlock Origin integration, extension proxy, full privacy-hardening patches, extension management, sync, Tor network routing, password viewing/autofill, reader mode, PDF integration, or a complete download manager. Electron's Chromium version and security behaviour are also different from Helium's Chromium build.
@@ -45,7 +59,7 @@ Balanced uses a 4-live-page soft target (3 minutes for background tabs in the ac
 
 The Performance panel also shows live page count, distinct page-renderer process count, and an approximate sum of the browser's process working sets. The working-set sum is not the same as unique physical RAM: shared Chromium pages can be counted in more than one process, and operating systems report memory differently. It is a diagnostic trend, not a benchmark or a hard cap. No real-world cross-platform RAM benchmark has been completed yet. This Electron prototype may still have a higher baseline memory cost than Helium's native Chromium build.
 
-Website permissions (camera, microphone, geolocation, notifications, etc.) are denied by default in this build. A permission manager is not implemented yet. New-session restoration lazily reloads saved tab URLs and available navigation-history snapshots; restoration of individual page state such as form values or scroll position is best-effort and site-dependent. In-memory JavaScript state and live connections are not restored. Multi-window workspace ownership is not implemented yet.
+Website permissions (camera, microphone, geolocation, notifications, etc.) are denied by default unless the user approves a request in the experimental session-only permission prompt on the feature branch. New-session restoration lazily reloads saved tab URLs and available navigation-history snapshots; restoration of individual page state such as form values or scroll position is best-effort and site-dependent. In-memory JavaScript state and live connections are not restored. Multi-window workspace ownership is not implemented yet.
 
 Do not use this prototype for sensitive browsing or as a security-equivalent substitute for Helium.
 
