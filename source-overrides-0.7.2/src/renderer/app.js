@@ -1818,6 +1818,35 @@ function addHistoryEntry(entry) {
 }
 
 
+
+async function showDownloadManager() {
+  const body = showToolsPanel('Download manager');
+  const records = await window.hydrogen.listDownloads();
+  addPanelAction(body, 'Open downloads folder', () => window.hydrogen.openDownloads());
+  addPanelAction(body, 'Clear completed entries', async () => {
+    await window.hydrogen.clearCompletedDownloads();
+    showDownloadManager();
+  });
+  if (!records.length) {
+    const empty = document.createElement('p');
+    empty.className = 'library-empty';
+    empty.textContent = 'No downloads in this session.';
+    body.append(empty);
+    return;
+  }
+  for (const item of records.slice().reverse()) {
+    const percent = item.totalBytes > 0 ? Math.round(item.receivedBytes / item.totalBytes * 100) + '%' : 'Size unknown';
+    const detail = item.state + ' · ' + percent + ' · ' + item.savePath;
+    addPanelAction(body, item.filename || 'Download', async () => {
+      if (item.state === 'completed') await window.hydrogen.openDownloadedFile(item.id);
+      else if (item.state === 'progressing') {
+        await window.hydrogen.cancelDownload(item.id);
+        showDownloadManager();
+      }
+    }, detail);
+  }
+}
+
 async function showExtensionManager() {
   const body = showToolsPanel('Extension manager');
   addPanelAction(body, 'Install unpacked extension…', async () => {
@@ -1943,6 +1972,7 @@ function initEvents() {
   $('#reader-mode').addEventListener('click', openReaderMode);
   $('#backup-export').addEventListener('click', () => exportEncryptedBackup().catch((error) => showToast(error.message)));
   $('#backup-import').addEventListener('click', () => importEncryptedBackup().catch((error) => showToast(error.message)));
+  $('#download-manager').addEventListener('click', () => showDownloadManager().catch((error) => showToast(error.message)));
 
   $('#tools-close').addEventListener('click', () => { $('#tools-panel').hidden = true; });
   $('#overlay-dismiss').addEventListener('pointerdown', (event) => {
@@ -2229,6 +2259,7 @@ async function init() {
     $('#manage-extensions').hidden = true;
     $('#backup-export').hidden = true;
     $('#backup-import').hidden = true;
+    $('#download-manager').hidden = true;
   }
   const version = await window.hydrogen.getVersion().catch(() => '0.6.3');
   $('#app-version').textContent = `v${version}`;
