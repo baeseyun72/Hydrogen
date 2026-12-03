@@ -14,7 +14,7 @@
     "dist:mac": "npx --yes electron-builder@26.18.1 --mac dmg zip --universal",
     "dist:win": "npx --yes electron-builder@26.18.1 --win nsis zip --x64",
     "dist:linux": "npx --yes electron-builder@26.18.1 --linux AppImage deb --x64",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer/app.js && node --check src/memory-policy.js && node --check src/browser-import.js && node --check src/search-engines.js && node --check src/import-service.js && node --check src/update-controller.js && node --check src/tab-context.js && node --check src/session-handlers.js && node --test",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/recently-closed.js && node --check src/renderer/app.js && node --check src/memory-policy.js && node --check src/browser-import.js && node --check src/search-engines.js && node --check src/import-service.js && node --check src/update-controller.js && node --check src/tab-context.js && node --check src/session-handlers.js && node --test",
     "test": "node --test"
   },
   "devDependencies": {
