@@ -806,6 +806,7 @@ ipcMain.handle('extensions:install', async () => {
   const targetSession = session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION);
   const extension = await targetSession.loadExtension(extensionPath, { allowFileAccess: false });
   extensionPaths.set(extension.id, extensionPath);
+  fs.writeFileSync(path.join(app.getPath('userData'), 'extensions.json'), JSON.stringify([...extensionPaths.values()]), { mode: 0o600 });
   return { canceled: false, id: extension.id, name: extension.name || validation.name, version: extension.version || validation.version };
 });
 ipcMain.handle('extensions:remove', async (_event, id) => {
@@ -814,9 +815,11 @@ ipcMain.handle('extensions:remove', async (_event, id) => {
   if (!targetSession.getExtension(id)) return false;
   targetSession.removeExtension(id);
   extensionPaths.delete(id);
+  fs.writeFileSync(path.join(app.getPath('userData'), 'extensions.json'), JSON.stringify([...extensionPaths.values()]), { mode: 0o600 });
   return true;
 });
 ipcMain.handle('privacy:tracker-status', () => ({ enabled: trackerProtectionEnabled, blockedDomains: browserExtras.BLOCKED_HOSTS.length }));
+ipcMain.handle('permissions:clear-session', () => { permissionGrants.clear(); return true; });
 ipcMain.handle('privacy:tracker-toggle', (_event, enabled) => {
   trackerProtectionEnabled = enabled === true;
   return { enabled: trackerProtectionEnabled, blockedDomains: browserExtras.BLOCKED_HOSTS.length };
@@ -839,16 +842,15 @@ ipcMain.handle('privacy:tor-disconnect', async () => {
   torConnected = false;
   return { connected: false };
 });
-ipcMain.handle('tabs:reader', async (_event, { sourceId, targetId }) => {
+ipcMain.handle('tabs:reader', async (_event, sourceId) => {
   const source = tabs.get(sourceId);
-  const target = tabs.get(targetId);
-  if (!source?.view || !target || source.private !== target.private) throw new Error('Reader mode requires two tabs in the same browsing session.');
+  if (!source?.view || source.view.webContents.isDestroyed()) throw new Error('The active page is not ready for reader mode.');
   const article = await source.view.webContents.executeJavaScript(`(() => {
     const root = document.querySelector('article') || document.querySelector('main') || document.body;
     return { title: document.title || 'Reader view', text: (root?.innerText || '').slice(0, 500000) };
   })()`, true);
   const html = browserExtras.buildReaderHTML(article);
-  await ensureTabView(targetId).webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  await source.view.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   return true;
 });
 ipcMain.handle('backup:export', async (_event, state) => {
@@ -1177,6 +1179,18 @@ app.whenReady().then(() => {
   // but their cookies and browsing data remain in the temporary session.
   attachSession(profile);
   if (!privateWindow) attachSession(session.fromPartition(PRIVATE_PARTITION));
+  if (!privateWindow) {
+    try {
+      const savedPaths = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'extensions.json'), 'utf8'));
+      if (Array.isArray(savedPaths)) for (const extensionPath of savedPaths.slice(0, 50)) {
+        if (!fs.existsSync(path.join(extensionPath, 'manifest.json'))) continue;
+        try {
+          const extension = await profile.loadExtension(extensionPath, { allowFileAccess: false });
+          extensionPaths.set(extension.id, extensionPath);
+        } catch (error) { console.warn('Could not restore extension:', error.message); }
+      }
+    } catch { /* First launch or no extension registry. */ }
+  }
 
   updateController = createUpdateController({
     app,
