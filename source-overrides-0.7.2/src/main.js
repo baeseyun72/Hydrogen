@@ -1160,7 +1160,7 @@ ipcMain.handle('import:password-csv', async () => {
   return { canceled: false, ...imported };
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // All workspaces share this profile; sleeping tabs release page renderers but retain cookies and site storage.
   const profile = session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION);
   const attachSession = (browserSession) => {
