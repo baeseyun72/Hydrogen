@@ -1,0 +1,59 @@
+name: Build desktop apps
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - label: macOS universal
+            os: macos-latest
+            platform: macOS-universal
+            args: --mac dmg zip --universal
+          - label: Windows x64
+            os: windows-latest
+            platform: Windows-x64
+            args: --win nsis zip --x64
+          - label: Linux x64
+            os: ubuntu-latest
+            platform: Linux-x64
+            args: --linux AppImage deb --x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Reconstruct the source project (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: ./extract-source.sh
+      - name: Reconstruct the source project (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./extract-source.ps1
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - name: Install dependencies
+        working-directory: Hydrogen
+        run: npm install --no-audit --no-fund
+      - name: Run automated checks
+        working-directory: Hydrogen
+        run: npm run check
+      - name: Build installable packages
+        working-directory: Hydrogen
+        run: npx --yes electron-builder@26.18.1 ${{ matrix.args }} --publish never
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hydrogen-${{ matrix.platform }}
+          path: Hydrogen/release/*
+          if-no-files-found: error
+          retention-days: 30
