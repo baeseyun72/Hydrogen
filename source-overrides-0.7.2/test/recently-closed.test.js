@@ -2,6 +2,8 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
 const { MAX_RECENTLY_CLOSED, normalize, remember, take } = require('../src/recently-closed');
 
 test('closed tabs are remembered newest-first and restored in the same order', () => {
@@ -48,4 +50,12 @@ test('malformed saved data is ignored safely', () => {
 
 test('restoring an empty list is a no-op', () => {
   assert.deepEqual(take([]), { tab: null, remaining: [] });
+});
+
+
+test('browser menu exposes a disabled-until-available reopen action', () => {
+  const renderer = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  assert.match(renderer, /Reopen closed tab/);
+  assert.match(renderer, /disabled: state\.recentlyClosed\.length === 0/);
+  assert.match(renderer, /'reopen-tab': \(\) =>/);
 });
