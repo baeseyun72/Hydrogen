@@ -1,7 +1,9 @@
-name: Build and publish Hydrogen releases
+name: Publish Hydrogen release and update feeds
 
 on:
-  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: write
@@ -9,15 +11,16 @@ permissions:
 jobs:
   build-and-publish:
     strategy:
+      fail-fast: false
       max-parallel: 1
       matrix:
         include:
           - os: macos-latest
-            args: --mac dmg zip
+            args: --mac dmg zip --universal
           - os: windows-latest
-            args: --win nsis zip
+            args: --win nsis zip --x64
           - os: ubuntu-latest
-            args: --linux AppImage deb tar.gz
+            args: --linux AppImage deb --x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -36,13 +39,16 @@ jobs:
       - name: Install dependencies
         working-directory: Hydrogen
         run: npm install --no-audit --no-fund
-      - name: Run validation suite
+      - name: Run automated checks
         working-directory: Hydrogen
         run: npm run check
-      - name: Build and publish platform assets
+      - name: Build and publish installers and update metadata
         working-directory: Hydrogen
         run: npx --yes electron-builder@26.18.1 ${{ matrix.args }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
