@@ -18,6 +18,8 @@ test('private tabs and non-web schemes are never persisted', () => {
   assert.deepEqual(remember([], { url: 'https://private.example', private: true }, 'workspace-main'), []);
   assert.deepEqual(remember([], { url: 'file:///secret.txt' }, 'workspace-main'), []);
   assert.deepEqual(remember([], { url: 'javascript:alert(1)' }, 'workspace-main'), []);
+  const cleaned = remember([], { url: 'https://user:secret@example.com/private' }, 'workspace-main');
+  assert.equal(cleaned[0].url, 'https://example.com/private');
 });
 
 test('history is bounded and sanitized before it is stored', () => {
