@@ -43,6 +43,8 @@ const tabs = new Map();
 const browserImportProfiles = new Map();
 const pagePreviews = new WeakMap();
 const extensionPaths = new Map();
+const downloadRecords = new Map();
+const downloadItems = new Map();
 const permissionGrants = new Map();
 const trackerProtection = new WeakMap();
 let trackerProtectionEnabled = false;
@@ -793,6 +795,29 @@ function torSocketAvailable(port) {
 }
 
 
+
+ipcMain.handle('downloads:list', () => [...downloadRecords.values()].map((entry) => ({ ...entry })));
+ipcMain.handle('downloads:cancel', (_event, id) => {
+  const item = downloadItems.get(id);
+  if (!item || item.isDone()) return false;
+  item.cancel();
+  return true;
+});
+ipcMain.handle('downloads:open-file', async (_event, id) => {
+  const entry = downloadRecords.get(id);
+  if (!entry?.savePath || entry.state !== 'completed' || !fs.existsSync(entry.savePath)) return false;
+  return shell.openPath(entry.savePath);
+});
+ipcMain.handle('downloads:clear-completed', () => {
+  for (const [id, entry] of downloadRecords) {
+    if (entry.state === 'completed' || entry.state === 'cancelled' || entry.state === 'interrupted') {
+      downloadRecords.delete(id);
+      downloadItems.delete(id);
+    }
+  }
+  return true;
+});
+
 ipcMain.handle('extensions:list', () => [...extensionPaths.entries()].map(([id, extensionPath]) => ({ id, path: extensionPath })));
 ipcMain.handle('extensions:install', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { title: 'Select an unpacked Chromium extension folder', properties: ['openDirectory'] });
@@ -1174,6 +1199,38 @@ app.whenReady().then(async () => {
     warn: (...args) => console.warn(...args)
     });
     configureBrowserExtras(browserSession);
+    browserSession.on('will-download', (_event, item) => {
+      const id = require('node:crypto').randomUUID();
+      const entry = {
+        id,
+        filename: item.getFilename(),
+        url: item.getURL(),
+        savePath: item.getSavePath() || '',
+        state: 'progressing',
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes()
+      };
+      downloadRecords.set(id, entry);
+      downloadItems.set(id, item);
+      const refresh = () => {
+        entry.filename = item.getFilename();
+        entry.savePath = item.getSavePath() || entry.savePath;
+        entry.receivedBytes = item.getReceivedBytes();
+        entry.totalBytes = item.getTotalBytes();
+      };
+      item.on('updated', (_updateEvent, state) => {
+        refresh();
+        if (state === 'interrupted') entry.state = 'interrupted';
+        else if (state === 'progressing') entry.state = 'progressing';
+        sendToChrome('downloads:changed', { ...entry });
+      });
+      item.once('done', (_doneEvent, state) => {
+        refresh();
+        entry.state = state === 'completed' ? 'completed' : state;
+        sendToChrome('downloads:changed', { ...entry });
+      });
+      sendToChrome('downloads:changed', { ...entry });
+    });
   };
   // Private tabs use the same download UX and active-download memory protection,
   // but their cookies and browsing data remain in the temporary session.
