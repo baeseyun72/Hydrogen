@@ -1,49 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-BASE_PARTS="$ROOT/source-archive"
-UPDATE_PARTS="$ROOT/source-update"
-UPDATE_072_PARTS="$ROOT/source-update-0.7.2"
-BASE_ARCHIVE="$ROOT/Hydrogen-0.7.0-One-ZIP-Setup.zip"
-UPDATE_ARCHIVE="$ROOT/Hydrogen-0.7.1-update.zip"
-UPDATE_072_ARCHIVE="$ROOT/Hydrogen-0.7.2-update.zip"
 TMP="$ROOT/.hydrogen-source.b64"
 
-decode_base64() {
+assemble_archive() {
+  local parts_dir="$1"
+  local prefix="$2"
+  local count="$3"
+  local output="$4"
+  : > "$TMP"
+  for ((i = 0; i < count; i++)); do
+    local part
+    printf -v part '%s/%s%02d' "$parts_dir" "$prefix" "$i"
+    if [[ ! -f "$part" ]]; then
+      echo "Missing source archive chunk: $part" >&2
+      exit 1
+    fi
+    cat "$part" >> "$TMP"
+  done
   if base64 --decode </dev/null >/dev/null 2>&1; then
-    base64 --decode
+    base64 --decode < "$TMP" > "$output"
   else
-    base64 -D
+    base64 -D < "$TMP" > "$output"
   fi
+  rm -f "$TMP"
+  unzip -tq "$output"
+  unzip -oq "$output" -d "$ROOT"
 }
 
-echo "Checking and extracting the base Hydrogen 0.7.0 source archive..."
-cat "$BASE_PARTS"/Hydrogen-0.7.0-One-ZIP-Setup.zip.b64.part-* > "$TMP"
-decode_base64 < "$TMP" > "$BASE_ARCHIVE"
-rm -f "$TMP"
-unzip -t "$BASE_ARCHIVE" >/dev/null
-unzip -oq "$BASE_ARCHIVE" -d "$ROOT"
+assemble_archive "$ROOT/source-archive" "Hydrogen-0.7.0-One-ZIP-Setup.zip.b64.part-" 11 "$ROOT/Hydrogen-0.7.0-One-ZIP-Setup.zip"
+assemble_archive "$ROOT/source-update" "Hydrogen-0.7.1-update.zip.b64.part-" 22 "$ROOT/Hydrogen-0.7.1-update.zip"
+assemble_archive "$ROOT/source-update-0.7.2" "Hydrogen-0.7.2-update.zip.b64.part-" 8 "$ROOT/Hydrogen-0.7.2-update.zip"
 
-echo "Checking and extracting the Hydrogen 0.7.1 update archive..."
-cat "$UPDATE_PARTS"/Hydrogen-0.7.1-update.zip.b64.part-* > "$TMP"
-decode_base64 < "$TMP" > "$UPDATE_ARCHIVE"
-rm -f "$TMP"
-unzip -t "$UPDATE_ARCHIVE" >/dev/null
-unzip -oq "$UPDATE_ARCHIVE" -d "$ROOT"
+OVERRIDES="$ROOT/source-overrides-0.7.2"
+if [[ -f "$OVERRIDES/package.json" ]]; then cp "$OVERRIDES/package.json" "$ROOT/Hydrogen/package.json"; fi
+if [[ -f "$OVERRIDES/README.md" ]]; then cp "$OVERRIDES/README.md" "$ROOT/Hydrogen/README.md"; fi
 
-echo "Checking and extracting the Hydrogen 0.7.2 update archive..."
-: > "$TMP"
-for part in 00 01 02 03 04 05 06 07; do
-  file="$UPDATE_072_PARTS/Hydrogen-0.7.2-update.zip.b64.part-$part"
-  if [[ ! -f "$file" ]]; then
-    echo "Missing 0.7.2 update archive chunk: $file" >&2
-    exit 1
-  fi
-  cat "$file" >> "$TMP"
-done
-decode_base64 < "$TMP" > "$UPDATE_072_ARCHIVE"
-rm -f "$TMP"
-unzip -t "$UPDATE_072_ARCHIVE" >/dev/null
-unzip -oq "$UPDATE_072_ARCHIVE" -d "$ROOT"
+if [[ ! -f "$ROOT/Hydrogen/package.json" ]]; then
+  echo "Source extraction completed, but Hydrogen/package.json is missing." >&2
+  exit 1
+fi
 
-echo "Hydrogen 0.7.2 source extracted and updated in $ROOT. Read README.md."
+echo "Hydrogen 0.7.2 source extracted into $ROOT/Hydrogen."
