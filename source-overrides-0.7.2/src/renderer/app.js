@@ -1817,6 +1817,110 @@ function addHistoryEntry(entry) {
   persist();
 }
 
+
+async function showExtensionManager() {
+  const body = showToolsPanel('Extension manager');
+  addPanelAction(body, 'Install unpacked extension…', async () => {
+    const result = await window.hydrogen.installExtension();
+    if (result.canceled) return;
+    showExtensionManager();
+    showToast('Extension installed: ' + result.name);
+  }, 'Select a folder containing manifest.json');
+  const extensions = await window.hydrogen.listExtensions();
+  if (!extensions.length) {
+    const empty = document.createElement('p');
+    empty.className = 'library-empty';
+    empty.textContent = 'No unpacked extensions installed.';
+    body.append(empty);
+  }
+  for (const extension of extensions) {
+    addPanelAction(body, 'Remove extension ' + extension.id, async () => {
+      await window.hydrogen.removeExtension(extension.id);
+      showExtensionManager();
+    }, extension.path);
+  }
+  const note = document.createElement('p');
+  note.className = 'library-empty';
+  note.textContent = 'Hydrogen loads unpacked Chromium extensions. Compatibility varies; some Chrome APIs and Manifest V3 service-worker features may not work in Electron.';
+  body.append(note);
+}
+
+async function showTrackerSettings() {
+  const body = showToolsPanel('Tracker protection');
+  const status = await window.hydrogen.getTrackerStatus();
+  const button = addPanelAction(body, status.enabled ? 'Turn tracker blocking off' : 'Turn tracker blocking on', async () => {
+    const next = await window.hydrogen.setTrackerProtection(!status.enabled);
+    status.enabled = next.enabled;
+    button.querySelector('strong').textContent = status.enabled ? 'Turn tracker blocking off' : 'Turn tracker blocking on';
+  }, 'Blocks requests to ' + status.blockedDomains + ' built-in advertising and tracking domains.');
+  const note = document.createElement('p');
+  note.className = 'library-empty';
+  note.textContent = 'This is a small built-in domain list, not a replacement for EasyList, uBlock Origin or comprehensive filter lists. Some trackers will not be blocked.';
+  body.append(note);
+}
+
+async function showTorSettings() {
+  const body = showToolsPanel('Tor connection');
+  const port = document.createElement('input');
+  port.className = 'tool-search';
+  port.type = 'number';
+  port.min = '1';
+  port.max = '65535';
+  port.value = '9050';
+  port.setAttribute('aria-label', 'Local Tor SOCKS port');
+  body.append(port);
+  addPanelAction(body, 'Connect through local Tor SOCKS proxy', async () => {
+    const result = await window.hydrogen.connectTor(Number(port.value));
+    showToast('SOCKS proxy connected on port ' + result.port + '. Verify the Tor circuit before sensitive use.');
+  }, 'Requires a separately installed and running Tor daemon, usually on 127.0.0.1:9050.');
+  addPanelAction(body, 'Disconnect proxy', async () => {
+    await window.hydrogen.disconnectTor();
+    showToast('Browser proxy disconnected.');
+  });
+  const note = document.createElement('p');
+  note.className = 'library-empty';
+  note.textContent = 'This connects to a local SOCKS endpoint; Hydrogen does not install or launch Tor. Do not assume anonymity until you verify the circuit and DNS behaviour.';
+  body.append(note);
+}
+
+function showPermissionSettings() {
+  const body = showToolsPanel('Website permissions');
+  const note = document.createElement('p');
+  note.textContent = 'Website permission requests are blocked by default and prompt before being allowed. Approvals last only for this app session.';
+  body.append(note);
+  addPanelAction(body, 'Clear all session permission approvals', async () => {
+    await window.hydrogen.clearSessionPermissions();
+    showToast('Session permission approvals cleared.');
+  });
+}
+
+async function exportEncryptedBackup() {
+  const backupState = JSON.parse(JSON.stringify(state));
+  for (const workspace of backupState.workspaces || []) {
+    workspace.tabs = (workspace.tabs || []).filter((tab) => !tab.private);
+  }
+  backupState.recentlyClosed = (backupState.recentlyClosed || []).filter((tab) => !tab.private);
+  const result = await window.hydrogen.exportBackup(backupState);
+  if (!result.canceled) showToast('Encrypted backup exported.');
+}
+
+async function importEncryptedBackup() {
+  const result = await window.hydrogen.importBackup();
+  if (result.canceled) return;
+  if (!window.confirm('Replace this Hydrogen profile state with the imported backup? This will replace workspaces, tabs, bookmarks and history.')) return;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(result.state));
+  window.location.reload();
+}
+
+async function openReaderMode() {
+  const tab = activeTab();
+  if (!tab) { showToast('Open a webpage first.'); return; }
+  try {
+    await window.hydrogen.createReaderView(tab.id);
+    showToast('Reader view opened in the current tab.');
+  } catch (error) { showToast(error.message); }
+}
+
 function initEvents() {
   for (const [id, label, icon, , placement] of TOOLBAR_ACTIONS) {
     if (placement !== 'before' && placement !== 'after') continue;
@@ -1831,6 +1935,15 @@ function initEvents() {
     $(`#toolbar-${placement}`).append(button);
   }
   $('#customize-toolbar').addEventListener('click', customizeToolbar);
+
+  $('#manage-extensions').addEventListener('click', () => showExtensionManager().catch((error) => showToast(error.message)));
+  $('#tracker-settings').addEventListener('click', () => showTrackerSettings().catch((error) => showToast(error.message)));
+  $('#tor-settings').addEventListener('click', showTorSettings);
+  $('#permission-settings').addEventListener('click', showPermissionSettings);
+  $('#reader-mode').addEventListener('click', openReaderMode);
+  $('#backup-export').addEventListener('click', () => exportEncryptedBackup().catch((error) => showToast(error.message)));
+  $('#backup-import').addEventListener('click', () => importEncryptedBackup().catch((error) => showToast(error.message)));
+
   $('#tools-close').addEventListener('click', () => { $('#tools-panel').hidden = true; });
   $('#overlay-dismiss').addEventListener('pointerdown', (event) => {
     event.preventDefault();
@@ -2113,6 +2226,9 @@ async function init() {
     if (Object.hasOwn(window.HydrogenSearch.SEARCH_ENGINES, inheritedEngine)) state.searchEngine = inheritedEngine;
     document.title = 'Hydrogen — Private';
     $('#import-browser-data').hidden = true;
+    $('#manage-extensions').hidden = true;
+    $('#backup-export').hidden = true;
+    $('#backup-import').hidden = true;
   }
   const version = await window.hydrogen.getVersion().catch(() => '0.6.3');
   $('#app-version').textContent = `v${version}`;
