@@ -18,6 +18,7 @@ Hydrogen uses the supplied four-point blue mark as its application icon, browser
 - Vertical tabs mode.
 - Pinning, duplicating, closing and moving tabs; moving complete stacks between workspaces.
 - Workspace and stack metadata plus open tab URLs and recent navigation history are saved locally and restored on restart.
+- Recently closed regular tabs (including tabs closed in bulk) are saved locally, limited to the latest 25, and can be reopened with Ctrl+Shift+T (Cmd+Shift+T on macOS), including after restarting Hydrogen. Private tabs are never added to this list.
 - Memory Saver with Balanced, Maximum and Off modes. Balanced now targets 4 live page views; Maximum targets 2. These remain soft limits to avoid discarding active or protected work.
 - Light, dark and system-following browser chrome themes.
 - Private tabs using an ephemeral in-memory Chromium session; private history is not added to normal browser history and private tabs are omitted from saved sessions.
