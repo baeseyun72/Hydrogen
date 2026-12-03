@@ -1,4 +1,4 @@
-name: Build and publish Hydrogen releases
+name: Build and publish Hydrogen installers
 
 on:
   push:
@@ -10,20 +10,24 @@ permissions:
 
 jobs:
   build-and-publish:
+    name: Build ${{ matrix.label }}
     strategy:
       max-parallel: 1
       matrix:
         include:
-          - os: macos-latest
-            args: --mac dmg zip
-          - os: windows-latest
-            args: --win nsis zip
-          - os: ubuntu-latest
-            args: --linux AppImage deb tar.gz
+          - label: macOS universal app (DMG + ZIP)
+            os: macos-latest
+            args: --mac dmg zip --universal
+          - label: Windows installer (EXE + ZIP)
+            os: windows-latest
+            args: --win nsis zip --x64
+          - label: Linux AppImage + DEB
+            os: ubuntu-latest
+            args: --linux AppImage deb --x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Reconstruct the source project (macOS / Linux)
         if: runner.os != 'Windows'
         run: ./extract-source.sh
@@ -32,16 +36,23 @@ jobs:
         shell: pwsh
         run: ./extract-source.ps1
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22.16.0
+          package-manager-cache: false
       - name: Install dependencies
+        working-directory: Hydrogen
         run: npm install --no-audit --no-fund
       - name: Run validation suite
+        working-directory: Hydrogen
         run: npm run check
-      - name: Build and publish platform assets
+      - name: Build and publish installer assets
+        working-directory: Hydrogen
         run: npx --yes electron-builder@26.18.1 ${{ matrix.args }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
