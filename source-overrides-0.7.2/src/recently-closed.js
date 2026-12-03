@@ -10,7 +10,11 @@ function safePageURL(value) {
   if (url === 'about:blank') return url;
   try {
     const parsed = new URL(url);
-    return ['http:', 'https:'].includes(parsed.protocol) ? url : null;
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    // Never preserve URL-embedded credentials in the recently closed list.
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.href;
   } catch {
     return null;
   }
