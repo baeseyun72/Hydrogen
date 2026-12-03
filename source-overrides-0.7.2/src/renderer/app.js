@@ -1961,6 +1961,7 @@ function initEvents() {
     const tab = activeTab();
     showContextMenu(event.clientX - 130, event.clientY + 18, [
       ['New tab', () => handleShortcut('new-tab')],
+      [`Reopen closed tab${state.recentlyClosed.length ? ` (${state.recentlyClosed.length})` : ''}`, () => handleShortcut('reopen-tab'), { disabled: state.recentlyClosed.length === 0 }],
       ['Find in page', () => handleShortcut('find'), { disabled: !tab }],
       ['Search tabs', () => handleShortcut('tab-search')],
       ['Open in split view', () => handleShortcut('split'), { disabled: !tab }],
