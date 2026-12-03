@@ -7,10 +7,13 @@ const path = require('node:path');
 const { MAX_RECENTLY_CLOSED, normalize, remember, take } = require('../src/recently-closed');
 
 test('closed tabs are remembered newest-first and restored in the same order', () => {
-  const first = remember([], { url: 'https://example.com/one', title: 'One' }, 'workspace-main', 100);
+  const first = remember([], { url: 'https://example.com/one', title: 'One', pinned: true, historyEntries: [{ url: 'https://example.com/start', title: 'Start' }], historyIndex: 0 }, 'workspace-main', 100);
   const second = remember(first, { url: 'https://example.com/two', title: 'Two' }, 'workspace-main', 200);
   const restored = take(second);
   assert.equal(restored.tab.title, 'Two');
+  assert.equal(restored.tab.workspaceId, 'workspace-main');
+  assert.equal(restored.tab.pinned, true);
+  assert.equal(restored.remaining[0].historyEntries[0].title, 'Start');
   assert.equal(restored.remaining[0].title, 'One');
 });
 
