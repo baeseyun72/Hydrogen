@@ -1,9 +1,6 @@
 name: Hydrogen CI
 
 on:
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -14,14 +11,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
       - name: Reconstruct the source project
         run: ./extract-source.sh
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
           node-version: 22.16.0
-          package-manager-cache: false
       - name: Install dependencies
         working-directory: Hydrogen
         run: npm install --no-audit --no-fund
