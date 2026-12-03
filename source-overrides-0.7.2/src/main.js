@@ -45,7 +45,7 @@ const pagePreviews = new WeakMap();
 const extensionPaths = new Map();
 const downloadRecords = new Map();
 const downloadItems = new Map();
-const permissionGrants = new Map();
+const permissionGrants = new WeakMap();
 const trackerProtection = new WeakMap();
 let trackerProtectionEnabled = false;
 let torConnected = false;
@@ -745,6 +745,8 @@ function createMainWindow() {
 
 
 function configureBrowserExtras(browserSession) {
+  if (!permissionGrants.has(browserSession)) permissionGrants.set(browserSession, new Map());
+  const grants = permissionGrants.get(browserSession);
   if (!trackerProtection.has(browserSession)) {
     const listener = (_details, callback) => {
       const blocked = trackerProtectionEnabled && browserExtras.isTrackerURL(_details.url);
@@ -762,7 +764,7 @@ function configureBrowserExtras(browserSession) {
     let host = '';
     try { host = new URL(origin).origin; } catch { callback(false); return; }
     const key = host + '|' + permission;
-    if (permissionGrants.get(key) === true) { callback(true); return; }
+    if (grants.get(key) === true) { callback(true); return; }
     if (!mainWindow || mainWindow.isDestroyed()) { callback(false); return; }
     const choice = await dialog.showMessageBox(mainWindow, {
       type: 'question',
@@ -774,13 +776,13 @@ function configureBrowserExtras(browserSession) {
       detail: host + ' is requesting: ' + permission + '.'
     });
     const allowed = choice.response === 1;
-    if (allowed) permissionGrants.set(key, true);
+    if (allowed) grants.set(key, true);
     callback(allowed);
   });
   browserSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
     let host = '';
     try { host = new URL(requestingOrigin).origin; } catch { return false; }
-    return permissionGrants.get(host + '|' + permission) === true;
+    return grants.get(host + '|' + permission) === true;
   });
 }
 
@@ -844,7 +846,12 @@ ipcMain.handle('extensions:remove', async (_event, id) => {
   return true;
 });
 ipcMain.handle('privacy:tracker-status', () => ({ enabled: trackerProtectionEnabled, blockedDomains: browserExtras.BLOCKED_HOSTS.length }));
-ipcMain.handle('permissions:clear-session', () => { permissionGrants.clear(); return true; });
+ipcMain.handle('permissions:clear-session', () => {
+  const partitions = [session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION)];
+  if (!privateWindow) partitions.push(session.fromPartition(PRIVATE_PARTITION));
+  for (const target of partitions) permissionGrants.get(target)?.clear();
+  return true;
+});
 ipcMain.handle('privacy:tracker-toggle', (_event, enabled) => {
   trackerProtectionEnabled = enabled === true;
   return { enabled: trackerProtectionEnabled, blockedDomains: browserExtras.BLOCKED_HOSTS.length };
