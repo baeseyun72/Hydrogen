@@ -3,6 +3,9 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog, safeStorage, clipboard } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
+const net = require('node:net');
+const fs = require('node:fs');
+const browserExtras = require('./browser-extras');
 const { mkdtempSync } = require('node:fs');
 const path = require('node:path');
 const { MEMORY_MODES, classifyMemoryPressure, effectiveMemoryPolicy, shouldHibernateCandidate } = require('./memory-policy');
@@ -39,6 +42,11 @@ let updateController = null;
 const tabs = new Map();
 const browserImportProfiles = new Map();
 const pagePreviews = new WeakMap();
+const extensionPaths = new Map();
+const permissionGrants = new Map();
+const trackerProtection = new WeakMap();
+let trackerProtectionEnabled = false;
+let torConnected = false;
 
 app.setName('Hydrogen');
 app.setAppUserModelId?.('com.hydrogen.browser');
@@ -733,6 +741,138 @@ function createMainWindow() {
   });
 }
 
+
+function configureBrowserExtras(browserSession) {
+  if (!trackerProtection.has(browserSession)) {
+    const listener = (_details, callback) => {
+      const blocked = trackerProtectionEnabled && browserExtras.isTrackerURL(_details.url);
+      callback({ cancel: blocked });
+    };
+    try {
+      browserSession.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, listener);
+      trackerProtection.set(browserSession, listener);
+    } catch (error) {
+      console.warn('Tracker protection could not attach:', error.message);
+    }
+  }
+  browserSession.setPermissionRequestHandler(async (webContents, permission, callback, details = {}) => {
+    const origin = details.requestingUrl || webContents.getURL();
+    let host = '';
+    try { host = new URL(origin).origin; } catch { callback(false); return; }
+    const key = host + '|' + permission;
+    if (permissionGrants.get(key) === true) { callback(true); return; }
+    if (!mainWindow || mainWindow.isDestroyed()) { callback(false); return; }
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      buttons: ['Block', 'Allow for this session'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      message: 'Allow website permission?',
+      detail: host + ' is requesting: ' + permission + '.'
+    });
+    const allowed = choice.response === 1;
+    if (allowed) permissionGrants.set(key, true);
+    callback(allowed);
+  });
+  browserSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    let host = '';
+    try { host = new URL(requestingOrigin).origin; } catch { return false; }
+    return permissionGrants.get(host + '|' + permission) === true;
+  });
+}
+
+function torSocketAvailable(port) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    const finish = (value) => { socket.destroy(); resolve(value); };
+    socket.setTimeout(1200, () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+
+ipcMain.handle('extensions:list', () => [...extensionPaths.entries()].map(([id, extensionPath]) => ({ id, path: extensionPath })));
+ipcMain.handle('extensions:install', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, { title: 'Select an unpacked Chromium extension folder', properties: ['openDirectory'] });
+  if (result.canceled || !result.filePaths[0]) return { canceled: true };
+  const extensionPath = result.filePaths[0];
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(path.join(extensionPath, 'manifest.json'), 'utf8')); }
+  catch { throw new Error('The selected folder does not contain a readable manifest.json.'); }
+  const validation = browserExtras.sanitizeExtensionManifest(manifest);
+  if (!validation.valid) throw new Error(validation.reason);
+  const targetSession = session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION);
+  const extension = await targetSession.loadExtension(extensionPath, { allowFileAccess: false });
+  extensionPaths.set(extension.id, extensionPath);
+  return { canceled: false, id: extension.id, name: extension.name || validation.name, version: extension.version || validation.version };
+});
+ipcMain.handle('extensions:remove', async (_event, id) => {
+  if (typeof id !== 'string') return false;
+  const targetSession = session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION);
+  if (!targetSession.getExtension(id)) return false;
+  targetSession.removeExtension(id);
+  extensionPaths.delete(id);
+  return true;
+});
+ipcMain.handle('privacy:tracker-status', () => ({ enabled: trackerProtectionEnabled, blockedDomains: browserExtras.BLOCKED_HOSTS.length }));
+ipcMain.handle('privacy:tracker-toggle', (_event, enabled) => {
+  trackerProtectionEnabled = enabled === true;
+  return { enabled: trackerProtectionEnabled, blockedDomains: browserExtras.BLOCKED_HOSTS.length };
+});
+ipcMain.handle('privacy:tor-connect', async (_event, port = 9050) => {
+  const safePort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 9050;
+  if (!await torSocketAvailable(safePort)) throw new Error('No Tor SOCKS service is listening on 127.0.0.1:' + safePort + '. Start a Tor daemon or Tor Browser first.');
+  const partitions = [session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION)];
+  if (!privateWindow) partitions.push(session.fromPartition(PRIVATE_PARTITION));
+  for (const target of partitions) await target.setProxy({ proxyRules: 'socks5://127.0.0.1:' + safePort });
+  for (const target of partitions) await target.closeAllConnections();
+  torConnected = true;
+  return { connected: true, port: safePort, note: 'Traffic is proxied through the local SOCKS endpoint; verify the Tor circuit independently.' };
+});
+ipcMain.handle('privacy:tor-disconnect', async () => {
+  const partitions = [session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION)];
+  if (!privateWindow) partitions.push(session.fromPartition(PRIVATE_PARTITION));
+  for (const target of partitions) await target.setProxy({ mode: 'direct' });
+  for (const target of partitions) await target.closeAllConnections();
+  torConnected = false;
+  return { connected: false };
+});
+ipcMain.handle('tabs:reader', async (_event, { sourceId, targetId }) => {
+  const source = tabs.get(sourceId);
+  const target = tabs.get(targetId);
+  if (!source?.view || !target || source.private !== target.private) throw new Error('Reader mode requires two tabs in the same browsing session.');
+  const article = await source.view.webContents.executeJavaScript(`(() => {
+    const root = document.querySelector('article') || document.querySelector('main') || document.body;
+    return { title: document.title || 'Reader view', text: (root?.innerText || '').slice(0, 500000) };
+  })()`, true);
+  const html = browserExtras.buildReaderHTML(article);
+  await ensureTabView(targetId).webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  return true;
+});
+ipcMain.handle('backup:export', async (_event, state) => {
+  if (!state || typeof state !== 'object' || !Array.isArray(state.workspaces)) throw new Error('Invalid browser state.');
+  const payload = JSON.stringify({ format: 'hydrogen-backup', version: 1, exportedAt: new Date().toISOString(), state });
+  const encrypted = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(payload) : null;
+  if (!encrypted) throw new Error('Secure backup encryption is unavailable on this system.');
+  const result = await dialog.showSaveDialog(mainWindow, { title: 'Export encrypted Hydrogen backup', defaultPath: 'Hydrogen-backup.hydrogen', filters: [{ name: 'Hydrogen encrypted backup', extensions: ['hydrogen'] }] });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  fs.writeFileSync(result.filePath, encrypted, { mode: 0o600 });
+  return { canceled: false, path: result.filePath };
+});
+ipcMain.handle('backup:import', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, { title: 'Import encrypted Hydrogen backup', properties: ['openFile'], filters: [{ name: 'Hydrogen encrypted backup', extensions: ['hydrogen'] }] });
+  if (result.canceled || !result.filePaths[0]) return { canceled: true };
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure backup decryption is unavailable on this system.');
+  const stat = fs.statSync(result.filePaths[0]);
+  if (stat.size > 20 * 1024 * 1024) throw new Error('Backup file is too large.');
+  const payload = JSON.parse(safeStorage.decryptString(fs.readFileSync(result.filePaths[0])));
+  const validation = browserExtras.validateBackup(payload);
+  if (!validation.valid) throw new Error(validation.reason);
+  return { canceled: false, state: payload.state, exportedAt: payload.exportedAt || null };
+});
+
 ipcMain.handle('tabs:create', (_event, payload) => createPageTab(payload));
 ipcMain.handle('tabs:activate', (_event, id) => activateTab(id));
 ipcMain.handle('tabs:deactivate', () => {
@@ -1021,7 +1161,8 @@ ipcMain.handle('import:password-csv', async () => {
 app.whenReady().then(() => {
   // All workspaces share this profile; sleeping tabs release page renderers but retain cookies and site storage.
   const profile = session.fromPartition(privateWindow ? PRIVATE_PARTITION : PROFILE_PARTITION);
-  const attachSession = (browserSession) => attachBrowserSessionHandlers(browserSession, {
+  const attachSession = (browserSession) => {
+    attachBrowserSessionHandlers(browserSession, {
     dialog,
     getMainWindow: () => mainWindow,
     getSourceRecord: (sourceContents) => [...tabs.values()].find((record) => record.view?.webContents === sourceContents) || null,
@@ -1029,7 +1170,9 @@ app.whenReady().then(() => {
     joinPath: path.join,
     scheduleMemorySweep,
     warn: (...args) => console.warn(...args)
-  });
+    });
+    configureBrowserExtras(browserSession);
+  };
   // Private tabs use the same download UX and active-download memory protection,
   // but their cookies and browsing data remain in the temporary session.
   attachSession(profile);
