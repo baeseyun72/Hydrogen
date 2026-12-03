@@ -1200,6 +1200,7 @@ app.whenReady().then(async () => {
     });
     configureBrowserExtras(browserSession);
     browserSession.on('will-download', (_event, item) => {
+      if (browserSession === session.fromPartition(PRIVATE_PARTITION)) return;
       const id = require('node:crypto').randomUUID();
       const entry = {
         id,
