@@ -42,7 +42,8 @@ const defaultState = () => ({
   toolbar: {},
   tabsCollapsed: false,
   bookmarks: [],
-  history: []
+  history: [],
+  recentlyClosed: []
 });
 
 function loadState() {
@@ -85,6 +86,7 @@ function loadState() {
     parsed.memorySaverMode = ['balanced', 'maximum', 'off'].includes(parsed.memorySaverMode) ? parsed.memorySaverMode : 'balanced';
     parsed.bookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks.slice(0, 8000) : [];
     parsed.history = Array.isArray(parsed.history) ? parsed.history.slice(0, 8000) : [];
+    parsed.recentlyClosed = window.HydrogenRecentlyClosed.normalize(parsed.recentlyClosed);
     parsed.toolbar = Object.fromEntries(TOOLBAR_ACTIONS
       .filter(([id]) => typeof parsed.toolbar?.[id] === 'boolean')
       .map(([id]) => [id, parsed.toolbar[id]]));
@@ -108,7 +110,7 @@ let pendingPageFocus = null;
 let splitTabs = [];
 let findRequest = null;
 let findTabId = null;
-const closedTabs = [];
+
 
 let persistTimer = null;
 
@@ -668,7 +670,7 @@ function createTabRecord(url, options = {}) {
     id: makeId('tab'),
     url,
     title: options.title || 'New tab',
-    favicon: null,
+    favicon: options.favicon || null,
     stackId: options.stackId || null,
     pinned: Boolean(options.pinned),
     hibernated: false,
@@ -722,15 +724,17 @@ function newTabAfter(tabId) {
   render();
 }
 
+
+function rememberClosedTab(tab, workspaceId) {
+  state.recentlyClosed = window.HydrogenRecentlyClosed.remember(state.recentlyClosed, tab, workspaceId);
+}
+
 function closeTab(tabId) {
   const found = findTab(tabId);
   if (!found) return;
   const { workspace, tab, index } = found;
   if (findTabId === tabId) closeFind();
-  if (!tab.private) {
-    closedTabs.unshift({ ...tab, workspaceId: workspace.id });
-    if (closedTabs.length > 25) closedTabs.pop();
-  }
+  rememberClosedTab(tab, workspace.id);
   const wasActive = state.activeTabId === tabId;
   workspace.tabs.splice(index, 1);
   window.hydrogen.closeTab(tabId);
@@ -756,6 +760,7 @@ function closeStack(stackId) {
   const members = stackTabs(workspace, stackId);
   if (!members.length) return;
   if (!confirm(`Close all ${members.length} tabs in this stack?`)) return;
+  members.forEach((tab) => rememberClosedTab(tab, workspace.id));
   members.map((tab) => tab.id).forEach((id) => {
     workspace.tabs = workspace.tabs.filter((tab) => tab.id !== id);
     window.hydrogen.closeTab(id);
@@ -984,7 +989,10 @@ function deleteWorkspace(workspaceId) {
   const destination = state.workspaces.find((item) => item.id !== workspaceId);
   const closeTabs = confirm(`Delete “${workspace.name}”?\n\nChoose OK to close its ${workspace.tabs.length} tabs. Choose Cancel to move them to “${destination.name}”.`);
   if (closeTabs) {
-    workspace.tabs.forEach((tab) => window.hydrogen.closeTab(tab.id));
+    workspace.tabs.forEach((tab) => {
+      rememberClosedTab(tab, workspace.id);
+      window.hydrogen.closeTab(tab.id);
+    });
   } else {
     const moved = workspace.tabs.slice();
     moved.forEach((tab) => {
@@ -1063,7 +1071,10 @@ function showStackContext(stackId, x, y) {
 function closeOtherTabs(keepId) {
   const workspace = currentWorkspace();
   const removed = workspace.tabs.filter((tab) => tab.id !== keepId);
-  removed.forEach((tab) => window.hydrogen.closeTab(tab.id));
+  removed.forEach((tab) => {
+    rememberClosedTab(tab, workspace.id);
+    window.hydrogen.closeTab(tab.id);
+  });
   workspace.tabs = workspace.tabs.filter((tab) => tab.id === keepId);
   workspace.tabs[0].stackId = null;
   workspace.stacks = [];
@@ -1185,9 +1196,11 @@ const browserActions = {
   'private-window': () => window.hydrogen.openPrivateWindow(state.searchEngine),
   'close-active-tab': () => closeTab(state.activeTabId),
   'reopen-tab': () => {
-    const tab = closedTabs.shift();
-    if (!tab) return;
-    createTabRecord(tab.url, { ...tab, stackId: null, workspace: findWorkspace(tab.workspaceId) || currentWorkspace() });
+    const restored = window.HydrogenRecentlyClosed.take(state.recentlyClosed);
+    state.recentlyClosed = restored.remaining;
+    if (!restored.tab) return;
+    const workspace = findWorkspace(restored.tab.workspaceId) || currentWorkspace();
+    createTabRecord(restored.tab.url, { ...restored.tab, stackId: null, workspace });
   },
   'focus-address': focusAddress,
   'next-workspace': () => cycleWorkspace(1),
@@ -1414,7 +1427,7 @@ function clearBrowsingData() {
         tab.canGoBack = false;
         tab.canGoForward = false;
       }
-      closedTabs.length = 0;
+      state.recentlyClosed = [];
       persistNow();
       updateAddressBar();
       $('#tools-panel').hidden = true;
@@ -1948,6 +1961,7 @@ function initEvents() {
     const tab = activeTab();
     showContextMenu(event.clientX - 130, event.clientY + 18, [
       ['New tab', () => handleShortcut('new-tab')],
+      [`Reopen closed tab${state.recentlyClosed.length ? ` (${state.recentlyClosed.length})` : ''}`, () => handleShortcut('reopen-tab'), { disabled: state.recentlyClosed.length === 0 }],
       ['Find in page', () => handleShortcut('find'), { disabled: !tab }],
       ['Search tabs', () => handleShortcut('tab-search')],
       ['Open in split view', () => handleShortcut('split'), { disabled: !tab }],
