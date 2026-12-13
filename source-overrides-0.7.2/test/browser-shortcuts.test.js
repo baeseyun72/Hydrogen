@@ -26,3 +26,10 @@ test('site text input is not mistaken for a shortcut during composition or AltGr
   assert.equal(browserShortcut({ key: 't', control: true, alt: true }, false), null);
   assert.equal(browserShortcut({ key: 't', control: true, repeat: true }, false), null);
 });
+
+test('Ctrl/Cmd+Shift+E toggles the Veritas writing sidebar', () => {
+  const { browserShortcut } = require('../src/browser-shortcuts');
+  assert.equal(browserShortcut({ key: 'E', shift: true, control: true }, false), 'veritas');
+  assert.equal(browserShortcut({ key: 'e', shift: true, meta: true }, true), 'veritas');
+  assert.equal(browserShortcut({ key: 'e', control: true }, false), null);
+});

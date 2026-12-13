@@ -12,6 +12,7 @@ const { attachBrowserSessionHandlers } = require('./session-handlers');
 const { browserShortcut } = require('./browser-shortcuts');
 const { SEARCH_ENGINES } = require('./search-engines');
 const { safeURL, isBlockedScheme, isExternalScheme } = require('./navigation-url');
+const { createVeritasClient, VeritasError } = require('./veritas-client');
 
 const PROFILE_PARTITION = 'persist:tern-main-profile';
 const PRIVATE_PARTITION = 'temp:hydrogen-private-session';
@@ -36,6 +37,7 @@ let memorySweepRunning = false;
 let cachedMemoryMetrics = null;
 let cachedMemoryMetricsAt = 0;
 let updateController = null;
+const veritas = createVeritasClient();
 const tabs = new Map();
 const browserImportProfiles = new Map();
 const pagePreviews = new WeakMap();
@@ -895,6 +897,85 @@ ipcMain.handle('app:open-external', (_event, url) => {
   if (typeof url === 'string' && /^https:\/\//i.test(url)) return shell.openExternal(url);
   return false;
 });
+// ---- Veritas writing sidebar -------------------------------------------
+// Page text is read or changed only in response to an explicit sidebar click.
+// Errors are returned as values so the chrome can show a plain message.
+async function veritasCall(work) {
+  try {
+    return { ok: true, result: await work() };
+  } catch (error) {
+    return { ok: false, error: error instanceof VeritasError ? error.message : 'Veritas could not complete that request.', code: error?.code || 'error' };
+  }
+}
+
+function liveContents(tabId) {
+  const contents = tabs.get(tabId)?.view?.webContents;
+  return contents && !contents.isDestroyed() ? contents : null;
+}
+
+const READ_SELECTION_SCRIPT = `(() => {
+  const active = document.activeElement;
+  const isField = active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|email|url)$/i.test(active.type || 'text')));
+  if (isField && active.selectionStart !== active.selectionEnd) {
+    return { text: active.value.slice(active.selectionStart, active.selectionEnd), editable: !active.readOnly && !active.disabled };
+  }
+  const selection = window.getSelection();
+  const text = selection ? selection.toString() : '';
+  const node = selection && selection.anchorNode;
+  const element = node && (node.nodeType === 1 ? node : node.parentElement);
+  return { text, editable: Boolean(element && element.isContentEditable) };
+})()`;
+
+function replaceSelectionScript(text) {
+  // The replacement is embedded as a JSON string literal, never as code.
+  return `((replacement) => {
+    const active = document.activeElement;
+    const isField = active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT');
+    if (isField) {
+      if (active.readOnly || active.disabled || active.selectionStart === active.selectionEnd) return false;
+      active.focus();
+      if (!document.execCommand('insertText', false, replacement)) {
+        active.setRangeText(replacement, active.selectionStart, active.selectionEnd, 'end');
+        active.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      return true;
+    }
+    const selection = window.getSelection();
+    const node = selection && selection.anchorNode;
+    const element = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (!selection || selection.isCollapsed || !element || !element.isContentEditable) return false;
+    return document.execCommand('insertText', false, replacement);
+  })(${JSON.stringify(text)})`;
+}
+
+ipcMain.handle('veritas:status', (_event, baseURL) => veritasCall(() => veritas.health(baseURL)));
+ipcMain.handle('veritas:rewrite', (_event, baseURL, payload) => veritasCall(() => veritas.rewrite(baseURL, payload || {})));
+ipcMain.handle('veritas:review', (_event, baseURL, payload) => veritasCall(() => veritas.review(baseURL, payload || {})));
+ipcMain.handle('veritas:get-selection', async (_event, tabId) => {
+  const contents = liveContents(tabId);
+  if (!contents) return { text: '', editable: false };
+  try {
+    const result = await contents.executeJavaScript(READ_SELECTION_SCRIPT, true);
+    return { text: String(result?.text || '').slice(0, 100_000), editable: Boolean(result?.editable) };
+  } catch {
+    return { text: '', editable: false };
+  }
+});
+ipcMain.handle('veritas:replace-selection', async (_event, tabId, text) => {
+  const contents = liveContents(tabId);
+  if (!contents || typeof text !== 'string' || !text || text.length > 100_000) return false;
+  try {
+    return (await contents.executeJavaScript(replaceSelectionScript(text), true)) === true;
+  } catch {
+    return false;
+  }
+});
+ipcMain.handle('ui:copy-text', (_event, text) => {
+  if (typeof text !== 'string' || text.length > 200_000) return false;
+  clipboard.writeText(text);
+  return true;
+});
+
 ipcMain.handle('ui:devtools', (_event, id) => {
   const view = ensureTabView(id);
   if (view) view.webContents.toggleDevTools();

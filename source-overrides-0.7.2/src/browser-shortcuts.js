@@ -19,7 +19,7 @@ function browserShortcut(input, isMac) {
   if (primary && shift) {
     if (input.code === 'BracketLeft') return 'previous-workspace';
     if (input.code === 'BracketRight') return 'next-workspace';
-    return { a: 'tab-search', g: 'find-previous', i: 'devtools', n: 'private-window', t: 'reopen-tab', r: 'hard-reload', delete: 'clear-data', '+': 'zoom-in' }[key] || null;
+    return { a: 'tab-search', e: 'veritas', g: 'find-previous', i: 'devtools', n: 'private-window', t: 'reopen-tab', r: 'hard-reload', delete: 'clear-data', '+': 'zoom-in' }[key] || null;
   }
   if (primary) {
     if (/^[1-9]$/.test(key)) return `tab-${key}`;

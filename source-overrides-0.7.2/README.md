@@ -56,7 +56,18 @@ Automatic updates are supported for installed Windows NSIS builds, signed macOS 
 
 The release workflow runs when a `v*` tag is pushed. To publish a release, update the version in `package.json`, create a matching tag such as `v0.7.3`, and push the tag. GitHub Actions builds a universal macOS DMG/ZIP containing `Hydrogen.app`, a Windows NSIS `.exe` installer, and Linux AppImage/DEB packages, then publishes the installers and update metadata to GitHub Releases. macOS auto-updates require the repository's Apple signing secrets to be configured; otherwise the DMG still builds but is unsigned. Windows builds are also unsigned unless a signing certificate is configured.
 
-## Import data from another browser
+## Veritas writing sidebar
+
+Hydrogen has a built-in sidebar for [Veritas](https://github.com/baeseyun72/Veritas_The-Greatest-Humanizer-and-Detector), the local writing assistant. Open it with the sparkle button in the toolbar, **Ctrl/Cmd+Shift+E**, or **Page actions → Improve writing with Veritas**. The page shrinks to make room, so you can keep working beside it.
+
+1. Start Veritas on this computer (in the Veritas folder: `make run`, or `scripts/start-macos.command` on macOS) and configure its Ollama model as its README describes.
+2. Highlight text on any page and choose **Use page selection**, or type into the sidebar.
+3. Pick a goal (Clearer, More concise, Formal, Conversational, Academic) and a mode (Fast, Balanced, Reviewed), then choose **Improve writing**. **Check writing** gives quick rule-based feedback instead.
+4. Read the suggested revision and the check below it, which warns if names, numbers, links, quotes, negations or qualifiers were dropped. Edit the suggestion if you like.
+5. If the text came from an editable field (a text box, email composer or document editor), **Replace on page** puts the revision back; undo with Ctrl/Cmd+Z on the page. Otherwise use **Copy**.
+
+Privacy: the sidebar only reads or changes page text when you press one of its buttons. Text goes from Hydrogen's main process to Veritas on this computer only. Addresses other than 127.0.0.1, localhost or [::1] are refused, so private-tab text never leaves the machine. The address can be changed under **Connection & privacy** in the sidebar.
+
 
 Open Settings → Your browser data → **Import from another browser…**.
 

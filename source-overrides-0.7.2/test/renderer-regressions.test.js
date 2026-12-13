@@ -68,3 +68,25 @@ test('main process uses the shared URL rules and avoids a double load for sleepi
   const navigate = main.slice(main.indexOf("ipcMain.handle('tabs:navigate'"), main.indexOf("ipcMain.handle('tabs:back'"));
   assert.ok(navigate.indexOf('record.url = target') < navigate.indexOf('ensureTabView(id)'));
 });
+
+test('Veritas sidebar is docked, wired to the bridge and only touches pages on request', () => {
+  const app = read('src/renderer/app.js');
+  const html = read('src/renderer/index.html');
+  const main = read('src/main.js');
+  const preload = read('src/preload.js');
+  assert.match(html, /id="veritas-panel"[^>]*hidden/);
+  for (const id of ['veritas-input', 'veritas-grab', 'veritas-improve', 'veritas-check', 'veritas-replace', 'veritas-copy', 'veritas-url']) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.match(app, /viewport\.style\.right = `\$\{veritasWidth\}px`/);
+  assert.match(app, /\['veritas', 'Veritas writing sidebar', 'spark', true, 'after'\]/);
+  assert.doesNotMatch(app.slice(0, app.indexOf('const OVERLAY_SELECTOR')), /veritas-panel/);
+  for (const channel of ['veritas:status', 'veritas:rewrite', 'veritas:review', 'veritas:get-selection', 'veritas:replace-selection']) {
+    assert.match(main, new RegExp(`ipcMain\\.handle\\('${channel}'`));
+    assert.match(preload, new RegExp(`'${channel}'`));
+  }
+  // Replacement text is embedded as a JSON literal, never concatenated as code.
+  assert.match(main, /\}\)\(\$\{JSON\.stringify\(text\)\}\)`/);
+  // The renderer never calls the Veritas server directly.
+  assert.doesNotMatch(app, /fetch\(/);
+});
