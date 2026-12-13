@@ -25,14 +25,26 @@ function searchEngineHome(engine) {
   return searchEngine(engine).home;
 }
 
+// Address-bar input that names a host (domain, localhost or IPv4 address,
+// optionally with a port, path, query or fragment) is navigated to directly;
+// anything else is sent to the selected search engine.
+const HOST_INPUT = [
+  /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])(:\d+)?([/?#]|$)/i,
+  /^\d{1,3}(\.\d{1,3}){3}(:\d+)?([/?#]|$)/,
+  /^([\w-]+\.)+[a-z]{2,}(:\d+)?([/?#]|$)/i
+];
+
+function looksLikeAddress(raw) {
+  if (/^(https?:\/\/|about:blank$|mailto:|tel:)/i.test(raw)) return true;
+  return !/\s/.test(raw) && HOST_INPUT.some((pattern) => pattern.test(raw));
+}
+
 function searchURL(value, engine) {
   const raw = String(value || '').trim();
   if (!raw) return '';
-  if (/^(https?:\/\/|about:blank)/i.test(raw)
-    || /^(localhost|127\.0\.0\.1)(:\d+)?([/]|$)/i.test(raw)
-    || /^([\w-]+\.)+[a-z]{2,}(:\d+)?([/]|$)/i.test(raw)) return raw;
+  if (looksLikeAddress(raw)) return raw;
   return searchEngine(engine).url + encodeURIComponent(raw);
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { SEARCH_ENGINES, searchEngineHome, searchURL };
-if (typeof window !== 'undefined') window.HydrogenSearch = { SEARCH_ENGINES, searchEngineHome, searchURL };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SEARCH_ENGINES, searchEngineHome, searchURL, looksLikeAddress };
+if (typeof window !== 'undefined') window.HydrogenSearch = { SEARCH_ENGINES, searchEngineHome, searchURL, looksLikeAddress };
