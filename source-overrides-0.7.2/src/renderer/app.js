@@ -108,7 +108,16 @@ let pendingPageFocus = null;
 let splitTabs = [];
 let findRequest = null;
 let findTabId = null;
+let lastMenuPoint = { x: 120, y: 120 };
+let appVersion = '';
 const closedTabs = [];
+const MAX_CLOSED_TABS = 25;
+
+function rememberClosedTab(tab, workspaceId) {
+  if (!tab || tab.private) return;
+  closedTabs.unshift({ ...tab, workspaceId });
+  if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.length = MAX_CLOSED_TABS;
+}
 
 let persistTimer = null;
 
@@ -239,6 +248,7 @@ function updatePageBounds() {
 function syncChromeOverlay() {
   const open = $$(OVERLAY_SELECTOR).some((element) => !element.hidden);
   $('#workspace-button').setAttribute('aria-expanded', String(!$('#workspace-menu').hidden));
+  $('#settings-button').setAttribute('aria-expanded', String(!$('#settings-menu').hidden));
   if (open === overlayOpen) return;
   overlayOpen = open;
   const revision = ++overlayRevision;
@@ -395,23 +405,36 @@ function makeTabButton(tab, { compact = false, member = false, vertical = false 
     title.textContent = tab.title || 'New tab';
     button.appendChild(title);
   }
-  if (!vertical) {
+  if (!tab.pinned || vertical) {
     const close = document.createElement('span');
     close.className = 'tab-close';
     close.innerHTML = '<svg class="icon" style="width:12px;height:12px"><use href="#i-close"/></svg>';
     close.title = 'Close tab';
+    close.setAttribute('aria-hidden', 'true');
     close.addEventListener('click', (event) => {
       event.stopPropagation();
       closeTab(tab.id);
     });
     button.appendChild(close);
-  } else {
-    const close = document.createElement('span');
-    close.className = 'tab-close';
-    close.innerHTML = '<svg class="icon" style="width:12px;height:12px"><use href="#i-close"/></svg>';
-    close.addEventListener('click', (event) => { event.stopPropagation(); closeTab(tab.id); });
-    button.appendChild(close);
   }
+  button.setAttribute('aria-label', `${tab.title || 'New tab'}${tab.pinned ? ', pinned' : ''}${tab.private ? ', private' : ''}${tab.hibernated ? ', sleeping' : ''}`);
+  if (isActive) button.setAttribute('aria-current', 'page');
+  // Middle-click closes a tab, as in other desktop browsers. Suppress the
+  // auto-scroll cursor that a middle mousedown would otherwise start.
+  button.addEventListener('mousedown', (event) => { if (event.button === 1) event.preventDefault(); });
+  button.addEventListener('auxclick', (event) => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    closeTab(tab.id);
+  });
+  button.addEventListener('keydown', (event) => {
+    if (event.key === 'Delete') { event.preventDefault(); closeTab(tab.id); }
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      event.preventDefault();
+      const rect = button.getBoundingClientRect();
+      showTabContext(tab.id, rect.left, rect.bottom + 4);
+    }
+  });
   button.addEventListener('click', (event) => {
     if (setSelected(tab.id, event)) return;
     setActiveTab(tab.id, { focus: false });
@@ -577,6 +600,14 @@ function renderHorizontalTabs(workspace) {
     stackTabs(workspace, activeStack.id).forEach((tab) => secondary.appendChild(makeStackMember(tab)));
   }
   if (layout === 'two-level' && !activeStack) secondary.hidden = true;
+  // With many tabs the strip scrolls; keep the selected tab in view.
+  const activeId = state.activeTabId;
+  if (activeId && primary.dataset.active !== activeId) {
+    primary.dataset.active = activeId;
+    const activeNode = [...primary.querySelectorAll('[data-tab-id]')].find((node) => node.dataset.tabId === activeId)
+      || primary.querySelector('.stack-chip.active');
+    activeNode?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 
 function renderVerticalTabs(workspace) {
@@ -641,8 +672,22 @@ function updateAddressBar() {
   $('#back-button').disabled = !tab?.canGoBack;
   $('#forward-button').disabled = !tab?.canGoForward;
   $('#loading-indicator').hidden = !tab?.loading;
-  $('#reload-button').title = tab?.loading ? 'Stop loading' : 'Reload';
-  $('#address-security').style.opacity = tab?.url?.startsWith('https://') ? '1' : '.42';
+  const reload = $('#reload-button');
+  reload.title = tab?.loading ? 'Stop loading (Esc)' : 'Reload (Ctrl/Cmd+R)';
+  reload.setAttribute('aria-label', tab?.loading ? 'Stop loading' : 'Reload');
+  reload.querySelector('use').setAttribute('href', tab?.loading ? '#i-close' : '#i-reload');
+  reload.disabled = !tab;
+  const secure = Boolean(tab?.url?.startsWith('https://'));
+  const security = $('#address-security');
+  security.classList.toggle('insecure', Boolean(tab) && !secure);
+  security.querySelector('use').setAttribute('href', secure || !tab ? '#i-lock' : '#i-globe');
+  security.setAttribute('aria-label', !tab ? '' : secure ? 'Secure connection (HTTPS)' : 'Connection is not secure');
+  const bookmarked = Boolean(tab) && state.bookmarks.some((bookmark) => bookmark.url === tab.url);
+  const bookmarkButton = $('#bookmark-button');
+  bookmarkButton.classList.toggle('bookmarked', bookmarked);
+  bookmarkButton.setAttribute('aria-pressed', String(bookmarked));
+  bookmarkButton.title = bookmarked ? 'Remove bookmark (Ctrl/Cmd+D)' : 'Bookmark this page (Ctrl/Cmd+D)';
+  bookmarkButton.disabled = !tab;
 }
 
 function render() {
@@ -727,10 +772,7 @@ function closeTab(tabId) {
   if (!found) return;
   const { workspace, tab, index } = found;
   if (findTabId === tabId) closeFind();
-  if (!tab.private) {
-    closedTabs.unshift({ ...tab, workspaceId: workspace.id });
-    if (closedTabs.length > 25) closedTabs.pop();
-  }
+  rememberClosedTab(tab, workspace.id);
   const wasActive = state.activeTabId === tabId;
   workspace.tabs.splice(index, 1);
   window.hydrogen.closeTab(tabId);
@@ -756,9 +798,12 @@ function closeStack(stackId) {
   const members = stackTabs(workspace, stackId);
   if (!members.length) return;
   if (!confirm(`Close all ${members.length} tabs in this stack?`)) return;
-  members.map((tab) => tab.id).forEach((id) => {
-    workspace.tabs = workspace.tabs.filter((tab) => tab.id !== id);
-    window.hydrogen.closeTab(id);
+  members.forEach((member) => {
+    if (findTabId === member.id) closeFind();
+    rememberClosedTab(member, workspace.id);
+    workspace.tabs = workspace.tabs.filter((tab) => tab.id !== member.id);
+    selectedTabIds.delete(member.id);
+    window.hydrogen.closeTab(member.id);
   });
   workspace.stacks = workspace.stacks.filter((stack) => stack.id !== stackId);
   if (!workspace.tabs.some((tab) => tab.id === state.activeTabId)) {
@@ -787,12 +832,14 @@ function pinTab(tabId) {
   render();
 }
 
-function createStack(tabIds) {
+async function createStack(tabIds) {
   const workspace = currentWorkspace();
   const ids = [...new Set(tabIds)].filter((id) => workspace.tabs.some((tab) => tab.id === id && !tab.pinned));
-  if (ids.length < 2) return showToast('Select at least two tabs to create a stack.');
-  const name = prompt('Name this stack', 'New stack');
+  if (ids.length < 2) return showToast('Select at least two tabs to create a stack. Ctrl/Cmd-click tabs to select more than one.');
+  // Electron does not implement window.prompt(), so use the in-app dialog.
+  const name = await openModal({ title: 'Create tab stack', label: 'Stack name', value: 'New stack', confirmText: 'Create stack' });
   if (name === null) return;
+  if (ids.some((id) => !workspace.tabs.some((tab) => tab.id === id))) return showToast('Those tabs changed while the dialog was open. Try again.');
   const stack = { id: makeId('stack'), name: name.trim().slice(0, 48) || 'New stack', color: STACK_COLORS[workspace.stacks.length % STACK_COLORS.length] };
   ids.forEach((id) => {
     const tab = workspace.tabs.find((item) => item.id === id);
@@ -833,10 +880,10 @@ function mergeStacks(sourceStackId, targetStackId) {
   showToast('Stacks merged.');
 }
 
-function renameStack(stackId) {
+async function renameStack(stackId) {
   const stack = currentWorkspace().stacks.find((item) => item.id === stackId);
   if (!stack) return;
-  const name = prompt('Rename stack', stack.name);
+  const name = await openModal({ title: 'Rename stack', label: 'Stack name', value: stack.name, confirmText: 'Save' });
   if (name === null) return;
   stack.name = name.trim().slice(0, 48) || stack.name;
   render();
@@ -930,18 +977,22 @@ function switchWorkspace(workspaceId) {
   render();
 }
 
+function makeWorkspace(name) {
+  return {
+    id: makeId('workspace'),
+    name: String(name || '').trim().slice(0, 48) || 'New workspace',
+    icon: ICONS[state.workspaces.length % ICONS.length],
+    color: STACK_COLORS[state.workspaces.length % STACK_COLORS.length],
+    tabs: [], stacks: [], lastActiveTabId: null
+  };
+}
+
 function createWorkspace() {
   $('#workspace-menu').hidden = true;
   $('#workspace-button').setAttribute('aria-expanded', 'false');
   openModal({ title: 'Create workspace', label: 'Workspace name', value: '', confirmText: 'Create' }).then((name) => {
     if (name === null) return;
-    const workspace = {
-      id: makeId('workspace'),
-      name: name.trim().slice(0, 48) || 'New workspace',
-      icon: ICONS[state.workspaces.length % ICONS.length],
-      color: STACK_COLORS[state.workspaces.length % STACK_COLORS.length],
-      tabs: [], stacks: [], lastActiveTabId: null
-    };
+    const workspace = makeWorkspace(name);
     state.workspaces.push(workspace);
     state.activeWorkspaceId = workspace.id;
     window.hydrogen.setActiveWorkspace(workspace.id);
@@ -960,7 +1011,8 @@ function moveCurrentTabToNewWorkspace() {
   $('#workspace-menu').hidden = true;
   openModal({ title: 'Create workspace', label: 'Workspace name', value: '', confirmText: 'Move tab' }).then((name) => {
     if (name === null) return;
-    const workspace = { id: makeId('workspace'), name: name.trim().slice(0, 48) || 'New workspace', icon: ICONS[state.workspaces.length % ICONS.length], color: STACK_COLORS[state.workspaces.length % STACK_COLORS.length], tabs: [], stacks: [], lastActiveTabId: null };
+    if (!findTab(tabId)) return;
+    const workspace = makeWorkspace(name);
     state.workspaces.push(workspace);
     moveTabToWorkspace(tabId, workspace.id);
     switchWorkspace(workspace.id);
@@ -982,9 +1034,36 @@ function deleteWorkspace(workspaceId) {
   const workspace = findWorkspace(workspaceId);
   if (!workspace) return;
   const destination = state.workspaces.find((item) => item.id !== workspaceId);
-  const closeTabs = confirm(`Delete “${workspace.name}”?\n\nChoose OK to close its ${workspace.tabs.length} tabs. Choose Cancel to move them to “${destination.name}”.`);
+  const count = workspace.tabs.length;
+  if (!count) return removeWorkspace(workspaceId, destination, false);
+  // Native confirm() could only offer OK/Cancel, where Cancel silently moved
+  // tabs instead of cancelling. Offer each outcome as its own labelled action.
+  const body = showToolsPanel(`Delete “${workspace.name}”?`);
+  const summary = document.createElement('p');
+  summary.className = 'tools-summary';
+  summary.textContent = `This workspace has ${count} ${count === 1 ? 'tab' : 'tabs'}.`;
+  body.append(summary);
+  addPanelAction(body, `Move ${count === 1 ? 'the tab' : `all ${count} tabs`} to “${destination.name}”`, () => {
+    $('#tools-panel').hidden = true;
+    removeWorkspace(workspaceId, destination, false);
+  }, 'Then delete the workspace');
+  const closeAction = addPanelAction(body, `Close ${count === 1 ? 'the tab' : `all ${count} tabs`} and delete`, () => {
+    $('#tools-panel').hidden = true;
+    removeWorkspace(workspaceId, destination, true);
+  }, 'Closed tabs can be reopened with Ctrl/Cmd+Shift+T');
+  closeAction.classList.add('danger');
+  addPanelAction(body, 'Cancel', () => { $('#tools-panel').hidden = true; });
+}
+
+function removeWorkspace(workspaceId, destination, closeTabs) {
+  const workspace = findWorkspace(workspaceId);
+  if (!workspace || !findWorkspace(destination.id)) return;
+  if (findTabId && workspace.tabs.some((tab) => tab.id === findTabId)) closeFind();
   if (closeTabs) {
-    workspace.tabs.forEach((tab) => window.hydrogen.closeTab(tab.id));
+    workspace.tabs.forEach((tab) => {
+      rememberClosedTab(tab, destination.id);
+      window.hydrogen.closeTab(tab.id);
+    });
   } else {
     const moved = workspace.tabs.slice();
     moved.forEach((tab) => {
@@ -1061,36 +1140,54 @@ function showStackContext(stackId, x, y) {
 }
 
 function closeOtherTabs(keepId) {
-  const workspace = currentWorkspace();
-  const removed = workspace.tabs.filter((tab) => tab.id !== keepId);
-  removed.forEach((tab) => window.hydrogen.closeTab(tab.id));
-  workspace.tabs = workspace.tabs.filter((tab) => tab.id === keepId);
-  workspace.tabs[0].stackId = null;
-  workspace.stacks = [];
+  const found = findTab(keepId);
+  if (!found) return;
+  const workspace = found.workspace;
+  // Pinned tabs survive "Close other tabs", matching other browsers.
+  const removed = workspace.tabs.filter((tab) => tab.id !== keepId && !tab.pinned);
+  if (!removed.length) return showToast('There are no other unpinned tabs to close.');
+  if (findTabId && removed.some((tab) => tab.id === findTabId)) closeFind();
+  removed.forEach((tab) => {
+    rememberClosedTab(tab, workspace.id);
+    selectedTabIds.delete(tab.id);
+    window.hydrogen.closeTab(tab.id);
+  });
+  const removedIds = new Set(removed.map((tab) => tab.id));
+  workspace.tabs = workspace.tabs.filter((tab) => !removedIds.has(tab.id));
+  normalizeStackMembership(workspace);
   state.activeTabId = keepId;
   workspace.lastActiveTabId = keepId;
   window.hydrogen.activateTab(keepId);
   render();
 }
 
+// Electron has no window.prompt(), so workspace choices are offered as a menu
+// at the spot where the previous context menu was opened.
+function showWorkspacePicker(excludeId, onPick, newWorkspaceLabel) {
+  const options = state.workspaces.filter((workspace) => workspace.id !== excludeId);
+  const items = options.map((workspace) => [`${workspace.icon}  ${workspace.name}`, () => onPick(workspace.id)]);
+  if (items.length) items.push('divider');
+  items.push([newWorkspaceLabel, async () => {
+    const name = await openModal({ title: 'Create workspace', label: 'Workspace name', value: '', confirmText: 'Create and move' });
+    if (name === null) return;
+    const workspace = makeWorkspace(name);
+    state.workspaces.push(workspace);
+    onPick(workspace.id);
+  }]);
+  showContextMenu(lastMenuPoint.x, lastMenuPoint.y, items);
+}
+
 function chooseWorkspaceForTab(tabId) {
-  const options = state.workspaces.filter((workspace) => workspace.id !== findTab(tabId)?.workspace.id);
-  if (!options.length) return showToast('Create another workspace first.');
-  const index = prompt(`Move tab to which workspace?\n${options.map((item, i) => `${i + 1}. ${item.name}`).join('\n')}\n\nEnter a number:`, '1');
-  const target = options[Number(index) - 1];
-  if (target) moveTabToWorkspace(tabId, target.id);
+  showWorkspacePicker(findTab(tabId)?.workspace.id, (workspaceId) => moveTabToWorkspace(tabId, workspaceId), 'New workspace…');
 }
 
 function chooseWorkspaceForStack(stackId) {
-  const options = state.workspaces.filter((workspace) => workspace.id !== state.activeWorkspaceId);
-  if (!options.length) return showToast('Create another workspace first.');
-  const index = prompt(`Move stack to which workspace?\n${options.map((item, i) => `${i + 1}. ${item.name}`).join('\n')}\n\nEnter a number:`, '1');
-  const target = options[Number(index) - 1];
-  if (target) moveStackToWorkspace(stackId, target.id);
+  showWorkspacePicker(state.activeWorkspaceId, (workspaceId) => moveStackToWorkspace(stackId, workspaceId), 'New workspace…');
 }
 
 function showContextMenu(x, y, items) {
   const menu = $('#context-menu');
+  lastMenuPoint = { x, y };
   menu.replaceChildren();
   items.forEach((item) => {
     if (item === 'divider') {
@@ -1112,18 +1209,32 @@ function showContextMenu(x, y, items) {
     menu.appendChild(button);
   });
   menu.hidden = false;
+  menu.setAttribute('role', 'menu');
+  menu.querySelectorAll('.context-item').forEach((button) => button.setAttribute('role', 'menuitem'));
   const maxX = window.innerWidth - menu.offsetWidth - 8;
   const maxY = window.innerHeight - menu.offsetHeight - 8;
   menu.style.left = `${Math.max(8, Math.min(x, maxX))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, maxY))}px`;
+  menu.querySelector('.context-item:not(:disabled)')?.focus({ preventScroll: true });
+}
+
+function moveMenuFocus(menu, direction) {
+  const items = [...menu.querySelectorAll('.context-item:not(:disabled)')];
+  if (!items.length) return;
+  const index = items.indexOf(document.activeElement);
+  items[(index + direction + items.length) % items.length].focus();
 }
 
 function openModal({ title, label, value, confirmText }) {
+  // Resolve any dialog that is still open so its caller does not hang.
+  if (modalResolver) closeModal(null);
+  $('#context-menu').hidden = true;
   $('#modal-title').textContent = title;
   $('#modal-label').textContent = label;
   $('#modal-input').value = value;
   $('#modal-confirm').textContent = confirmText || 'Save';
   $('#modal-backdrop').hidden = false;
+  window.hydrogen.focusChrome();
   $('#modal-input').focus();
   $('#modal-input').select();
   return new Promise((resolve) => { modalResolver = resolve; });
@@ -1186,7 +1297,7 @@ const browserActions = {
   'close-active-tab': () => closeTab(state.activeTabId),
   'reopen-tab': () => {
     const tab = closedTabs.shift();
-    if (!tab) return;
+    if (!tab) return showToast('No recently closed tabs.');
     createTabRecord(tab.url, { ...tab, stackId: null, workspace: findWorkspace(tab.workspaceId) || currentWorkspace() });
   },
   'focus-address': focusAddress,
@@ -1199,7 +1310,7 @@ const browserActions = {
   reload: () => state.activeTabId && window.hydrogen.reload(state.activeTabId),
   'hard-reload': () => state.activeTabId && window.hydrogen.reload(state.activeTabId, true),
   home: () => {
-    $('#address').value = 'https://www.google.com/';
+    $('#address').value = newTabURL();
     return navigateAddress();
   },
   find: showFind,
@@ -1461,6 +1572,7 @@ function toggleBookmark() {
     state.bookmarks.unshift({ url: tab.url, title: tab.title, addedAt: Date.now() });
     showToast('Bookmark saved.');
   }
+  updateAddressBar();
   persist();
 }
 
@@ -1848,6 +1960,7 @@ function initEvents() {
   $('#settings-button').addEventListener('click', () => {
     const menu = $('#settings-menu');
     menu.hidden = !menu.hidden;
+    $('#settings-button').setAttribute('aria-expanded', String(!menu.hidden));
     $('#workspace-menu').hidden = true;
     $('#workspace-button').setAttribute('aria-expanded', 'false');
   });
@@ -1891,10 +2004,10 @@ function initEvents() {
   $('#view-bookmarks').addEventListener('click', () => openLibraryPanel('bookmarks'));
   $('#view-history').addEventListener('click', () => openLibraryPanel('history'));
   $('#library-close').addEventListener('click', () => { $('#library-panel').hidden = true; });
-  $('#vertical-toggle').addEventListener('click', () => { state.verticalTabs = !state.verticalTabs; renderTabs(); });
-  $('#open-stack-toggle').addEventListener('click', () => { state.openInCurrentStack = !state.openInCurrentStack; renderTabs(); });
+  $('#vertical-toggle').addEventListener('click', () => { state.verticalTabs = !state.verticalTabs; renderTabs(); persist(); });
+  $('#open-stack-toggle').addEventListener('click', () => { state.openInCurrentStack = !state.openInCurrentStack; renderTabs(); persist(); });
   $('#vertical-settings').addEventListener('click', () => $('#settings-button').click());
-  $('#about-button').addEventListener('click', () => showToast('Hydrogen 0.7.2 · independent Chromium-based prototype'));
+  $('#about-button').addEventListener('click', () => showToast(`Hydrogen ${appVersion ? `v${appVersion}` : ''} · independent Chromium-based prototype`.replace('  ', ' ')));
   $('#privacy-button').addEventListener('click', () => { $('#privacy-panel').hidden = !$('#privacy-panel').hidden; $('#settings-menu').hidden = true; });
   $('#privacy-close').addEventListener('click', () => { $('#privacy-panel').hidden = true; });
   $('#bookmark-button').addEventListener('click', toggleBookmark);
@@ -1919,6 +2032,13 @@ function initEvents() {
   $('#modal-backdrop').addEventListener('click', (event) => { if (event.target.id === 'modal-backdrop') closeModal(null); });
   $('#import-backdrop').addEventListener('click', (event) => { if (event.target.id === 'import-backdrop') $('#import-backdrop').hidden = true; });
   $('#vertical-tab-list').addEventListener('dragover', (event) => event.preventDefault());
+  for (const strip of [$('#primary-tabs'), $('#vertical-tab-list')]) {
+    strip.addEventListener('dblclick', (event) => { if (event.target === strip) newTab(); });
+  }
+  $('#context-menu').addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') { event.preventDefault(); moveMenuFocus($('#context-menu'), 1); }
+    if (event.key === 'ArrowUp') { event.preventDefault(); moveMenuFocus($('#context-menu'), -1); }
+  });
   document.addEventListener('pointerdown', (event) => {
     if (!event.target.closest('.workspace-control-wrap')) {
       $('#workspace-menu').hidden = true;
@@ -2100,8 +2220,8 @@ async function init() {
     document.title = 'Hydrogen — Private';
     $('#import-browser-data').hidden = true;
   }
-  const version = await window.hydrogen.getVersion().catch(() => '0.6.3');
-  $('#app-version').textContent = `v${version}`;
+  appVersion = await window.hydrogen.getVersion().catch(() => '');
+  $('#app-version').textContent = appVersion ? `v${appVersion}` : '';
   const updateStatus = await window.hydrogen.getUpdateStatus().catch(() => null);
   if (updateStatus) updateUpdateStatus(updateStatus);
   await window.hydrogen.setActiveWorkspace(state.activeWorkspaceId);

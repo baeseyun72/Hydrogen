@@ -37,3 +37,16 @@ test('search preserves direct URLs and domain-like input', () => {
   assert.equal(searchURL('  ', 'bing'), '');
   assert.equal(searchURL('term', 'not-an-engine'), 'https://www.google.com/search?q=term');
 });
+
+test('address-bar input with a host, port, query or IP address is navigated, not searched', () => {
+  assert.equal(searchURL('192.168.0.10', 'bing'), '192.168.0.10');
+  assert.equal(searchURL('192.168.0.10:8080/admin', 'bing'), '192.168.0.10:8080/admin');
+  assert.equal(searchURL('localhost:5173', 'bing'), 'localhost:5173');
+  assert.equal(searchURL('example.com?ref=1', 'bing'), 'example.com?ref=1');
+  assert.equal(searchURL('mailto:a@example.com', 'bing'), 'mailto:a@example.com');
+});
+
+test('text containing spaces is searched even when it mentions a domain', () => {
+  assert.equal(searchURL('what is node.js', 'duckduckgo'), 'https://duckduckgo.com/?q=what%20is%20node.js');
+  assert.equal(searchURL('1.2.3.4 is my ip', 'duckduckgo'), 'https://duckduckgo.com/?q=1.2.3.4%20is%20my%20ip');
+});

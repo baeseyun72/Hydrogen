@@ -3,7 +3,7 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog, safeStorage, clipboard } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
-const { mkdtempSync } = require('node:fs');
+const { mkdtempSync, rmSync } = require('node:fs');
 const path = require('node:path');
 const { MEMORY_MODES, classifyMemoryPressure, effectiveMemoryPolicy, shouldHibernateCandidate } = require('./memory-policy');
 const browserImport = require('./import-service');
@@ -11,13 +11,13 @@ const { createUpdateController } = require('./update-controller');
 const { attachBrowserSessionHandlers } = require('./session-handlers');
 const { browserShortcut } = require('./browser-shortcuts');
 const { SEARCH_ENGINES } = require('./search-engines');
+const { safeURL, isBlockedScheme, isExternalScheme } = require('./navigation-url');
 
 const PROFILE_PARTITION = 'persist:tern-main-profile';
 const PRIVATE_PARTITION = 'temp:hydrogen-private-session';
 const PRIVATE_WINDOW_ARG = '--hydrogen-private-window';
 const SEARCH_ENGINE_ARG = '--hydrogen-search-engine=';
 const privateWindow = process.argv.includes(PRIVATE_WINDOW_ARG);
-const DEFAULT_SEARCH = 'https://www.google.com/search?q=';
 const MIN_PAGE_HEIGHT = 120;
 const MEMORY_SWEEP_INTERVAL_MS = 20_000;
 const MAX_SAVED_HISTORY_ENTRIES = 30;
@@ -45,21 +45,8 @@ app.setAppUserModelId?.('com.hydrogen.browser');
 // Keep the original on-disk profile directory so existing workspaces, website
 // sessions, Chromium cookies and local state survive the product rename.
 // The legacy folder name is intentionally not a visible product identifier.
-app.setPath('userData', privateWindow
-  ? mkdtempSync(path.join(app.getPath('temp'), 'hydrogen-private-window-'))
-  : path.join(app.getPath('appData'), 'Tern Browser'));
-
-function safeURL(input) {
-  const value = String(input || '').trim();
-  if (!value) return 'https://duckduckgo.com/';
-  if (/^(about:blank|https?:\/\/)/i.test(value)) return value;
-  if (/^(javascript:|file:|data:|vbscript:)/i.test(value)) return DEFAULT_SEARCH + encodeURIComponent(value);
-  if (/^(mailto:|tel:)/i.test(value)) return value;
-  if (/^localhost(:\d+)?([/]|$)/i.test(value) || /^([\w-]+\.)+[a-z]{2,}(:\d+)?([/]|$)/i.test(value) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?([/]|$)/.test(value)) {
-    return 'https://' + value;
-  }
-  return DEFAULT_SEARCH + encodeURIComponent(value);
-}
+const privateUserData = privateWindow ? mkdtempSync(path.join(app.getPath('temp'), 'hydrogen-private-window-')) : null;
+app.setPath('userData', privateUserData || path.join(app.getPath('appData'), 'Tern Browser'));
 
 function sendToChrome(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
@@ -346,18 +333,19 @@ function attachTabView(tabId, record) {
   wc.on('found-in-page', (_event, result) => sendToChrome('page:find-result', { id: tabId, ...result }));
 
   wc.setWindowOpenHandler(({ url: targetURL }) => {
-    if (/^(mailto:|tel:)/i.test(targetURL)) {
+    if (isExternalScheme(targetURL)) {
       shell.openExternal(targetURL).catch(() => {});
       return { action: 'deny' };
     }
+    if (isBlockedScheme(targetURL)) return { action: 'deny' };
     const accepted = safeURL(targetURL);
     sendToChrome('browser:open-requested-url', { url: accepted, sourceTabId: tabId });
     return { action: 'deny' };
   });
 
   wc.on('will-navigate', (event, targetURL) => {
-    if (/^(javascript:|file:|data:|vbscript:)/i.test(targetURL)) event.preventDefault();
-    if (/^(mailto:|tel:)/i.test(targetURL)) {
+    if (isBlockedScheme(targetURL)) event.preventDefault();
+    if (isExternalScheme(targetURL)) {
       event.preventDefault();
       shell.openExternal(targetURL).catch(() => {});
     }
@@ -416,6 +404,7 @@ function attachTabView(tabId, record) {
   wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (isMainFrame && errorCode !== -3) {
       record.loading = false;
+      publishTab(tabId);
       sendToChrome('page:load-error', { id: tabId, errorCode, errorDescription, url: validatedURL });
     }
   });
@@ -763,20 +752,31 @@ ipcMain.handle('tabs:set-active-workspace', (_event, workspaceId) => {
   scheduleMemorySweep();
   return true;
 });
-ipcMain.handle('tabs:navigate', async (_event, { id, url }) => {
+ipcMain.handle('tabs:navigate', async (_event, payload) => {
+  const { id, url } = payload || {};
   const record = tabs.get(id);
   if (!record) return false;
   const target = safeURL(url);
-  if (/^(mailto:|tel:)/i.test(target)) {
+  if (isExternalScheme(target)) {
     await shell.openExternal(target);
     return true;
   }
-  const view = ensureTabView(id);
+  // Update the record first: a sleeping tab then wakes straight into the new
+  // address instead of reloading its old page and aborting it immediately.
+  const wasSleeping = !record.view || record.view.webContents.isDestroyed();
   record.historyEntries = [];
   record.historyIndex = -1;
   record.url = target;
   record.lastUsedAt = Date.now();
-  await view.webContents.loadURL(target);
+  const view = ensureTabView(id);
+  if (wasSleeping) return true;
+  try {
+    await view.webContents.loadURL(target);
+  } catch (error) {
+    // ERR_ABORTED means another navigation replaced this one. Real failures
+    // are reported to the chrome through did-fail-load.
+    if (error?.errno !== -3 && error?.code !== 'ERR_ABORTED') throw error;
+  }
   return true;
 });
 ipcMain.handle('tabs:back', async (_event, id) => {
@@ -1057,6 +1057,13 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', stopMemorySweep);
+
+// A private window keeps its whole Chromium profile in a temporary folder.
+// Remove it on exit so cookies and cache from that window do not linger on disk.
+app.on('quit', () => {
+  if (!privateUserData) return;
+  try { rmSync(privateUserData, { recursive: true, force: true, maxRetries: 2 }); } catch { /* Best effort; the OS temp cleaner is the fallback. */ }
+});
 
 app.on('window-all-closed', () => {
   if (privateWindow || process.platform !== 'darwin') app.quit();

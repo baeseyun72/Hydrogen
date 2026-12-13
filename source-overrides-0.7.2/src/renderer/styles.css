@@ -333,3 +333,57 @@ body.dark .privacy-panel-header, body.dark .privacy-note, body.dark .settings-ro
 body.dark .menu-divider { background: #414d45; }
 body.dark .stack-member.private-tab, body.dark .vertical-tab-item.private-tab { border-color: #9b8bc8; background: rgba(155, 139, 200, .16); }
 .stack-member.private-tab, .vertical-tab-item.private-tab { border-color: #8a79b8; background: rgba(138, 121, 184, .10); }
+
+/* ---- Polish: state feedback, focus visibility and dark-mode coverage ---- */
+.address-action.bookmarked { color: #c48a12; }
+.address-action.bookmarked .icon { fill: currentColor; }
+.address-action:disabled { opacity: .35; cursor: default; background: transparent; }
+.address-leading.insecure { color: #a4514a; }
+.tab-item:focus-visible, .stack-member:focus-visible, .vertical-tab-item:focus-visible, .stack-chip:focus-visible, .workspace-tab:focus-visible, .context-item:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+.context-item:focus-visible { background: var(--accent-soft); }
+.library-item.danger strong { color: #a4514a; }
+.tools-summary { margin: 2px 7px 8px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.primary-tabs, .vertical-tab-list { scroll-behavior: smooth; }
+.tab-item.selected { border-color: var(--accent); background: var(--accent-soft); }
+
+body.dark .icon-button, body.dark .nav-button, body.dark .small-action, body.dark .new-tab-button { color: #aab8ae; }
+body.dark .icon-button:hover, body.dark .nav-button:hover, body.dark .small-action:hover, body.dark .new-tab-button:hover { background: #36423a; color: #e4ece6; border-color: transparent; }
+body.dark .nav-button:disabled:hover { background: transparent; }
+body.dark .tab-item:hover { background: #313b35; color: #dbe5dd; }
+body.dark .tab-item .tab-close, body.dark .stack-member .tab-close, body.dark .vertical-tab-item .tab-close { color: #b2beb6; }
+body.dark .tab-item .tab-close:hover { background: #46534b; color: #f0f5f1; }
+body.dark .tab-favicon { background: #36423a; color: #8ec7ef; }
+body.dark .stack-chip { background: #2d3731; border-color: #46534b; }
+body.dark .stack-chip:hover { background: #36423a; }
+body.dark .stack-chip .stack-count { background: rgba(200, 220, 208, .14); color: #c2d0c6; }
+body.dark .stack-member:hover { background: #313b35; color: #dbe5dd; }
+body.dark .stack-member.active { background: #354239; border-color: #4a584f; color: #e4ece6; }
+body.dark .accordion-stack { background: #2d3731; }
+body.dark .accordion-stack.active { background: #313b35; border-color: #46534b; }
+body.dark .accordion-stack .stack-chip.active { background: #3a463e; }
+body.dark .compact-dot { background: #5d6b62; }
+body.dark .find-bar { background: #252d29; }
+body.dark .popover-heading, body.dark .vertical-heading, body.dark .vertical-footer, body.dark .vertical-stack-label { color: #9aa9a0; }
+body.dark .vertical-footer { border-color: #3f4a43; }
+body.dark .workspace-option { color: #d4dfd6; }
+body.dark .workspace-option.active { background: #354239; color: #e4ece6; }
+body.dark .context-item { color: #d4dfd6; }
+body.dark .context-item.danger, body.dark .library-item.danger strong, body.dark .address-leading.insecure { color: #e59a92; }
+body.dark .context-divider { background: #414d45; }
+body.dark .address-action { color: #9fb0a5; }
+body.dark .address-action:hover { background: #3a463e; color: #8ec7ef; }
+body.dark .address-action.bookmarked { color: #f0c04a; }
+body.dark .tab-item.selected { background: #263f55; border-color: #68a8d9; }
+body.dark .toolbar-option { border-color: #414d45; }
+body.dark .loading-indicator { border-color: #4a584f; border-top-color: #8ec7ef; }
+body.dark .toast { color: #dbe5dd; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}
+
+/* Only reserve the second tab row while a stack's members are shown, so pages get the space back. */
+.tab-ribbon:has(> .secondary-tabs[hidden]) { min-height: 42px; grid-template-rows: 31px; }
+.tab-ribbon:has(> .secondary-tabs[hidden]) .new-tab-button { grid-row: 1; }
