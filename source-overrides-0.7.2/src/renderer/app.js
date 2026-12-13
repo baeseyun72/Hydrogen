@@ -24,8 +24,13 @@ const TOOLBAR_ACTIONS = [
   ['private-window', 'New private window', 'window', false, 'after'],
   ['print', 'Print', 'print', false, 'after'],
   ['qr', 'Create QR code', 'grid', false, 'after'],
+  ['veritas', 'Veritas writing sidebar', 'spark', true, 'after'],
   ['main-menu', 'Main menu', 'more', true, 'page-menu-button']
 ];
+const VERITAS_DEFAULT_URL = 'http://127.0.0.1:8000';
+const VERITAS_TONES = ['clearer', 'concise', 'formal', 'conversational', 'academic'];
+const VERITAS_STRATEGIES = ['fast', 'balanced', 'reviewed'];
+const defaultVeritas = () => ({ open: false, url: VERITAS_DEFAULT_URL, tone: 'clearer', strategy: 'balanced' });
 const OVERLAY_SELECTOR = '.popover, .context-menu, .modal-backdrop, .library-panel, .privacy-panel';
 
 const defaultState = () => ({
@@ -40,6 +45,7 @@ const defaultState = () => ({
   searchEngine: 'google',
   memorySaverMode: 'balanced',
   toolbar: {},
+  veritas: defaultVeritas(),
   tabsCollapsed: false,
   bookmarks: [],
   history: []
@@ -89,6 +95,13 @@ function loadState() {
       .filter(([id]) => typeof parsed.toolbar?.[id] === 'boolean')
       .map(([id]) => [id, parsed.toolbar[id]]));
     parsed.tabsCollapsed = parsed.tabsCollapsed === true;
+    const veritas = parsed.veritas && typeof parsed.veritas === 'object' ? parsed.veritas : {};
+    parsed.veritas = {
+      open: veritas.open === true,
+      url: typeof veritas.url === 'string' && veritas.url.length <= 200 ? veritas.url : VERITAS_DEFAULT_URL,
+      tone: VERITAS_TONES.includes(veritas.tone) ? veritas.tone : 'clearer',
+      strategy: VERITAS_STRATEGIES.includes(veritas.strategy) ? veritas.strategy : 'balanced'
+    };
     return parsed;
   } catch {
     return defaultState();
@@ -226,9 +239,12 @@ function updatePageBounds() {
   const sidebar = $('#vertical-sidebar');
   const chromeHeight = Math.ceil(chrome.getBoundingClientRect().height);
   const verticalWidth = sidebar.getBoundingClientRect().width;
+  const veritasPanel = $('#veritas-panel');
+  veritasPanel.style.top = `${chromeHeight}px`;
+  const veritasWidth = veritasPanel.hidden ? 0 : Math.ceil(veritasPanel.getBoundingClientRect().width);
   viewport.style.left = `${verticalWidth}px`;
   viewport.style.top = `${chromeHeight}px`;
-  viewport.style.right = '0';
+  viewport.style.right = `${veritasWidth}px`;
   viewport.style.bottom = '0';
   sidebar.style.top = `${chromeHeight}px`;
   const pageRect = viewport.getBoundingClientRect();
@@ -241,7 +257,7 @@ function updatePageBounds() {
   const empty = $('#empty-workspace');
   empty.style.top = `${chromeHeight}px`;
   empty.style.left = `${verticalWidth}px`;
-  empty.style.right = '0';
+  empty.style.right = `${veritasWidth}px`;
   empty.style.bottom = '0';
 }
 
@@ -1336,7 +1352,8 @@ const browserActions = {
   devtools: () => state.activeTabId && window.hydrogen.toggleDevTools(state.activeTabId),
   'clear-data': clearBrowsingData,
   media: showMediaControls,
-  qr: showPageQR
+  qr: showPageQR,
+  veritas: () => toggleVeritas()
 };
 
 function handleShortcut(action) {
@@ -1391,6 +1408,7 @@ function renderToolbar() {
     const custom = placement === 'before' || placement === 'after';
     const button = $(custom ? `#toolbar-${id}` : `#${placement}`);
     button.hidden = !toolbarVisible(id, enabledByDefault);
+    if (id === 'veritas') button.setAttribute('aria-pressed', String(state.veritas.open));
     if (id === 'collapse') {
       button.setAttribute('aria-pressed', String(state.tabsCollapsed));
       button.title = state.tabsCollapsed ? 'Show tab bar' : label;
@@ -1916,6 +1934,244 @@ function addHistoryEntry(entry) {
   persist();
 }
 
+// ---- Veritas writing sidebar -------------------------------------------
+// Veritas is a separate local app. Requests go through the main process, which
+// only talks to a server on this computer. Page text is read or replaced only
+// when the user presses a sidebar button.
+let veritasSource = null;
+let veritasRequest = 0;
+let veritasLastRevision = null;
+
+function setVeritasError(message = '') {
+  const node = $('#veritas-error');
+  node.textContent = message;
+  node.hidden = !message;
+}
+
+function setVeritasStatus(stateName, text) {
+  const node = $('#veritas-status');
+  node.dataset.state = stateName;
+  node.textContent = text;
+}
+
+async function checkVeritasStatus() {
+  setVeritasStatus('checking', 'Connecting…');
+  const response = await window.hydrogen.veritasStatus(state.veritas.url).catch(() => null);
+  if (response?.ok) setVeritasStatus('online', `Connected${response.result.version ? ` · v${response.result.version}` : ''}`);
+  else setVeritasStatus('offline', response?.code === 'not-local' ? 'Address not allowed' : 'Not running');
+  return Boolean(response?.ok);
+}
+
+function toggleVeritas(force) {
+  const open = typeof force === 'boolean' ? force : !state.veritas.open;
+  state.veritas.open = open;
+  $('#veritas-panel').hidden = !open;
+  renderToolbar();
+  updatePageBounds();
+  persist();
+  if (!open) return;
+  checkVeritasStatus();
+  if (!$('#veritas-input').value.trim()) grabVeritasSelection({ quiet: true });
+  else $('#veritas-input').focus();
+}
+
+function describeVeritasSource() {
+  const node = $('#veritas-source');
+  const tab = veritasSource && findTab(veritasSource.tabId)?.tab;
+  if (!tab) { node.hidden = true; return; }
+  node.hidden = false;
+  node.textContent = `From “${tab.title || tab.url}” · ${veritasSource.editable ? 'editable — can be replaced on the page' : 'page text — copy the result to use it'}`;
+}
+
+function updateVeritasButtons() {
+  const sourceTab = veritasSource && findTab(veritasSource.tabId);
+  const replace = $('#veritas-replace');
+  replace.disabled = !veritasSource?.editable || !sourceTab;
+  replace.title = replace.disabled ? 'Select text inside an editable field on the page to replace it' : 'Replace the selected text on the page';
+}
+
+async function grabVeritasSelection({ quiet = false } = {}) {
+  const tab = activeTab();
+  if (!tab) { if (!quiet) setVeritasError('Open a page and select some text first.'); return; }
+  const selection = await window.hydrogen.getPageSelection(tab.id).catch(() => null);
+  const text = selection?.text?.trim() ? selection.text : '';
+  if (!text) {
+    if (!quiet) setVeritasError('No text is selected on this page. Highlight some text, then try again.');
+    $('#veritas-input').focus();
+    return;
+  }
+  setVeritasError();
+  $('#veritas-input').value = text;
+  veritasSource = { tabId: tab.id, editable: Boolean(selection.editable), text };
+  describeVeritasSource();
+  updateVeritasButtons();
+}
+
+function setVeritasBusy(busy, label) {
+  for (const id of ['#veritas-improve', '#veritas-check', '#veritas-grab']) $(id).disabled = busy;
+  const improve = $('#veritas-improve span');
+  improve.textContent = busy && label ? label : 'Improve writing';
+  $('#veritas-panel').setAttribute('aria-busy', String(busy));
+}
+
+function renderVeritasPreservation(data) {
+  const target = $('#veritas-preservation');
+  target.replaceChildren();
+  if (!data) return;
+  const clean = Boolean(data.passed) && data.needs_review !== true;
+  target.className = `veritas-preservation ${clean ? 'passed' : 'warning'}`;
+  const heading = document.createElement('strong');
+  heading.textContent = !data.passed
+    ? 'Some details from your text are missing or changed'
+    : clean ? 'Names, numbers, links and quotes were kept' : 'Details kept, but some changes need a look';
+  target.append(heading);
+  const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+  if (warnings.length) {
+    const list = document.createElement('ul');
+    for (const warning of warnings.slice(0, 8)) {
+      const item = document.createElement('li');
+      item.textContent = String(warning);
+      list.append(item);
+    }
+    target.append(list);
+  }
+}
+
+async function improveWithVeritas() {
+  const text = $('#veritas-input').value;
+  if (!text.trim()) { setVeritasError('Select or type some text first.'); return; }
+  if (veritasSource && text !== veritasSource.text) veritasSource = { ...veritasSource, editable: false };
+  const request = ++veritasRequest;
+  setVeritasError();
+  $('#veritas-feedback').hidden = true;
+  setVeritasBusy(true, state.veritas.strategy === 'reviewed' ? 'Drafting and reviewing…' : 'Improving…');
+  const response = await window.hydrogen.veritasRewrite(state.veritas.url, { text, tone: state.veritas.tone, strategy: state.veritas.strategy })
+    .catch(() => ({ ok: false, error: 'Veritas could not complete that request.' }));
+  if (request !== veritasRequest) return;
+  setVeritasBusy(false);
+  if (!response.ok) {
+    setVeritasError(response.error);
+    if (response.code === 'offline') setVeritasStatus('offline', 'Not running');
+    return;
+  }
+  setVeritasStatus('online', 'Connected');
+  const result = response.result;
+  veritasLastRevision = result.revision;
+  $('#veritas-output').value = result.revision;
+  const passes = `${result.passes} pass${result.passes === 1 ? '' : 'es'}`;
+  $('#veritas-meta').textContent = [result.models.join(' → '), passes, result.repair === 'applied' ? 'details restored' : ''].filter(Boolean).join(' · ');
+  renderVeritasPreservation(result.preservation);
+  $('#veritas-result').hidden = false;
+  describeVeritasSource();
+  updateVeritasButtons();
+}
+
+async function checkWithVeritas() {
+  const text = $('#veritas-input').value;
+  if (!text.trim()) { setVeritasError('Select or type some text first.'); return; }
+  const request = ++veritasRequest;
+  setVeritasError();
+  setVeritasBusy(true);
+  const response = await window.hydrogen.veritasReview(state.veritas.url, { text })
+    .catch(() => ({ ok: false, error: 'Veritas could not complete that request.' }));
+  if (request !== veritasRequest) return;
+  setVeritasBusy(false);
+  if (!response.ok) { setVeritasError(response.error); return; }
+  const { summary, suggestions, longSentences } = response.result;
+  const panel = $('#veritas-feedback');
+  panel.replaceChildren();
+  const heading = document.createElement('strong');
+  const plural = (count, word) => `${count ?? '?'} ${word}${count === 1 ? '' : 's'}`;
+  heading.textContent = `${plural(summary.words, 'word')} · ${plural(summary.sentences, 'sentence')} · ${summary.average_sentence_words ?? '?'} words per sentence`;
+  panel.append(heading);
+  const items = [
+    ...suggestions.map((item) => item.original ? `“${item.original}” → “${item.suggestion}”: ${item.explanation}` : String(item.explanation || '')),
+    ...longSentences.map((item) => `Long sentence (${item.word_count} words): “${String(item.sentence).slice(0, 90)}${String(item.sentence).length > 90 ? '…' : ''}”`)
+  ].filter(Boolean);
+  if (items.length) {
+    const list = document.createElement('ul');
+    for (const text of items.slice(0, 30)) {
+      const item = document.createElement('li');
+      item.textContent = text;
+      list.append(item);
+    }
+    panel.append(list);
+  } else {
+    const ok = document.createElement('p');
+    ok.textContent = 'No rule-based suggestions. Nice and tidy.';
+    panel.append(ok);
+  }
+  panel.hidden = false;
+}
+
+async function replaceOnPage() {
+  const text = $('#veritas-output').value;
+  if (!veritasSource?.editable || !text) return;
+  const tabId = veritasSource.tabId;
+  if (!findTab(tabId)) { setVeritasError('That tab was closed. Copy the revision instead.'); return; }
+  if (state.activeTabId !== tabId) setActiveTab(tabId);
+  await window.hydrogen.focusTab(tabId);
+  const replaced = await window.hydrogen.replacePageSelection(tabId, text).catch(() => false);
+  if (replaced) {
+    veritasSource = { ...veritasSource, editable: false };
+    updateVeritasButtons();
+    $('#veritas-source').textContent = 'Replaced on the page. Select the text again to make another change.';
+    showToast('Replaced the selected text. Use Ctrl/Cmd+Z on the page to undo.');
+  } else {
+    await window.hydrogen.copyText(text);
+    setVeritasError('The selection on the page changed, so nothing was replaced. The revision was copied instead.');
+  }
+}
+
+function initVeritasEvents() {
+  const panel = $('#veritas-panel');
+  panel.hidden = !state.veritas.open;
+  $('#veritas-tone').value = state.veritas.tone;
+  $('#veritas-strategy').value = state.veritas.strategy;
+  $('#veritas-url').value = state.veritas.url;
+  $('#veritas-close').addEventListener('click', () => toggleVeritas(false));
+  $('#veritas-grab').addEventListener('click', () => grabVeritasSelection());
+  $('#veritas-improve').addEventListener('click', improveWithVeritas);
+  $('#veritas-check').addEventListener('click', checkWithVeritas);
+  $('#veritas-replace').addEventListener('click', replaceOnPage);
+  $('#veritas-copy').addEventListener('click', async () => {
+    if (await window.hydrogen.copyText($('#veritas-output').value)) showToast('Revision copied.');
+  });
+  $('#veritas-reuse').addEventListener('click', () => {
+    $('#veritas-input').value = $('#veritas-output').value;
+    veritasSource = veritasSource ? { ...veritasSource, editable: false } : null;
+    $('#veritas-result').hidden = true;
+    updateVeritasButtons();
+    $('#veritas-input').focus();
+  });
+  $('#veritas-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); improveWithVeritas(); }
+  });
+  $('#veritas-input').addEventListener('input', () => {
+    if (veritasSource && $('#veritas-input').value !== veritasSource.text) {
+      veritasSource = { ...veritasSource, editable: false };
+      updateVeritasButtons();
+    }
+  });
+  $('#veritas-output').addEventListener('input', () => {
+    $('#veritas-meta').textContent = $('#veritas-output').value === veritasLastRevision ? $('#veritas-meta').textContent : 'edited by you';
+  });
+  $('#veritas-tone').addEventListener('change', (event) => { state.veritas.tone = event.target.value; persist(); });
+  $('#veritas-strategy').addEventListener('change', (event) => { state.veritas.strategy = event.target.value; persist(); });
+  const connect = async () => {
+    state.veritas.url = $('#veritas-url').value.trim() || VERITAS_DEFAULT_URL;
+    $('#veritas-url').value = state.veritas.url;
+    persist();
+    if (await checkVeritasStatus()) setVeritasError();
+    else setVeritasError('Could not reach Veritas at that address. Start Veritas on this computer, then press Connect.');
+  };
+  $('#veritas-connect').addEventListener('click', connect);
+  $('#veritas-url').addEventListener('keydown', (event) => { if (event.key === 'Enter') connect(); });
+  new ResizeObserver(updatePageBounds).observe(panel);
+  updateVeritasButtons();
+  if (state.veritas.open) checkVeritasStatus();
+}
+
 function initEvents() {
   for (const [id, label, icon, , placement] of TOOLBAR_ACTIONS) {
     if (placement !== 'before' && placement !== 'after') continue;
@@ -2073,6 +2329,7 @@ function initEvents() {
       ['Open in split view', () => handleShortcut('split'), { disabled: !tab }],
       ['Print', () => handleShortcut('print'), { disabled: !tab }],
       ['Create QR code', () => handleShortcut('qr'), { disabled: !tab }],
+      ['Improve writing with Veritas', () => { toggleVeritas(true); grabVeritasSelection({ quiet: true }); }],
       'divider',
       ['Duplicate current tab', () => duplicateTab(tab.id), { disabled: !tab }],
       ['Stack selected tabs', () => createStack([...selectedTabIds]), { disabled: !tab }],
@@ -2212,6 +2469,7 @@ function initBridgeEvents() {
 
 async function init() {
   initEvents();
+  initVeritasEvents();
   initBridgeEvents();
   privateWindow = await window.hydrogen.isPrivateWindow();
   if (privateWindow) {

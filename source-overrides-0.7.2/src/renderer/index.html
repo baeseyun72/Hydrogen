@@ -33,6 +33,7 @@
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-7 9 7v9H3zM9 20v-6h6v6"/></symbol>
     <symbol id="i-media" viewBox="0 0 24 24"><path d="M3 6h14M3 11h9M3 16h9m3-2 6 4-6 4z"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3.5 12.9 9l5.6 1.9-5.6 1.9L11 18.4 9.1 12.8 3.5 10.9 9.1 9z"/><path d="m18.5 14.5.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
     <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z"/></symbol>
   </svg>
 
@@ -125,6 +126,52 @@
       <div class="vertical-heading"><span>Tabs</span><button id="vertical-new-tab" class="small-action" title="New tab" aria-label="New tab"><svg class="icon"><use href="#i-plus"/></svg></button></div>
       <div id="vertical-tab-list" class="vertical-tab-list"></div>
       <div class="vertical-footer"><span id="vertical-workspace-label">Main workspace</span><button id="vertical-settings" class="small-action" title="Tab settings" aria-label="Tab settings"><svg class="icon"><use href="#i-settings"/></svg></button></div>
+    </aside>
+
+    <aside id="veritas-panel" class="veritas-panel" aria-labelledby="veritas-title" hidden>
+      <header class="veritas-header">
+        <div class="veritas-brand">
+          <span class="veritas-mark"><svg class="icon"><use href="#i-spark"/></svg></span>
+          <div><h2 id="veritas-title">Veritas</h2><span id="veritas-status" class="veritas-status" role="status" data-state="unknown">Not connected</span></div>
+        </div>
+        <button id="veritas-close" class="icon-button small" type="button" title="Close (Ctrl/Cmd+Shift+E)" aria-label="Close Veritas sidebar"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <div class="veritas-body">
+        <div class="veritas-field-head">
+          <label for="veritas-input">Your text</label>
+          <button id="veritas-grab" class="link-button" type="button">Use page selection</button>
+        </div>
+        <textarea id="veritas-input" rows="7" spellcheck="true" placeholder="Select text on a page and choose “Use page selection”, or type here."></textarea>
+        <div id="veritas-source" class="veritas-source" hidden></div>
+        <div class="veritas-options">
+          <label>Goal<select id="veritas-tone"><option value="clearer">Clearer</option><option value="concise">More concise</option><option value="formal">Formal</option><option value="conversational">Conversational</option><option value="academic">Academic</option></select></label>
+          <label>Mode<select id="veritas-strategy"><option value="fast">Fast</option><option value="balanced">Balanced</option><option value="reviewed">Reviewed (2 models)</option></select></label>
+        </div>
+        <div class="veritas-actions">
+          <button id="veritas-improve" class="primary-button" type="button" title="Ctrl/Cmd+Enter"><svg class="icon"><use href="#i-spark"/></svg><span>Improve writing</span></button>
+          <button id="veritas-check" class="secondary-button" type="button">Check writing</button>
+        </div>
+        <p id="veritas-error" class="veritas-error" role="alert" hidden></p>
+        <section id="veritas-result" class="veritas-result" aria-live="polite" hidden>
+          <div class="veritas-field-head"><span>Suggested revision</span><span id="veritas-meta" class="veritas-meta"></span></div>
+          <textarea id="veritas-output" rows="8" aria-label="Suggested revision"></textarea>
+          <div id="veritas-preservation" class="veritas-preservation"></div>
+          <div class="veritas-actions">
+            <button id="veritas-replace" class="primary-button" type="button">Replace on page</button>
+            <button id="veritas-copy" class="secondary-button" type="button">Copy</button>
+            <button id="veritas-reuse" class="secondary-button" type="button" title="Move the revision into the input to refine it">Refine</button>
+          </div>
+        </section>
+        <section id="veritas-feedback" class="veritas-feedback" aria-live="polite" hidden></section>
+      </div>
+      <footer class="veritas-footer">
+        <details>
+          <summary>Connection & privacy</summary>
+          <label for="veritas-url">Veritas address</label>
+          <div class="veritas-url-row"><input id="veritas-url" type="url" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:8000" /><button id="veritas-connect" class="secondary-button" type="button">Connect</button></div>
+          <p>Text is sent only to Veritas running on this computer, and only when you click a button. Revisions are proposals: review them before using.</p>
+        </details>
+      </footer>
     </aside>
 
     <div id="page-viewport" aria-hidden="true"></div>
